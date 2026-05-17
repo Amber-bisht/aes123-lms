@@ -180,33 +180,52 @@ router.post('/upload-image', upload.single('file'), async (req: Request, res: Re
     }
 });
 
-// Get All Users and their Enrollments
+// Get All Users and their Enrollments (Paginated)
 router.get('/users', async (req: Request, res: Response) => {
+    const page = parseInt(req.query.page as string) || 1;
+    const limit = Math.min(parseInt(req.query.limit as string) || 20, 100); // Max limit 100
+    const skip = (page - 1) * limit;
+
     try {
-        const users = await prisma.user.findMany({
-            include: {
-                courses: {
-                    select: {
-                        id: true,
-                        title: true,
-                        slug: true
+        const [users, total] = await prisma.$transaction([
+            prisma.user.findMany({
+                skip,
+                take: limit,
+                include: {
+                    courses: {
+                        select: {
+                            id: true,
+                            title: true,
+                            slug: true
+                        }
+                    },
+                    ipLogs: {
+                        select: {
+                            ip: true,
+                            userAgent: true,
+                            lastSeen: true
+                        },
+                        orderBy: { lastSeen: 'desc' },
+                        take: 5 // Limit nested array to latest 5 to save RAM
+                    },
+                    flags: {
+                        orderBy: { createdAt: 'desc' }
                     }
                 },
-                ipLogs: {
-                    select: {
-                        ip: true,
-                        userAgent: true,
-                        lastSeen: true
-                    },
-                    orderBy: { lastSeen: 'desc' }
-                },
-                flags: {
-                    orderBy: { createdAt: 'desc' }
-                }
-            },
-            orderBy: { createdAt: 'desc' }
+                orderBy: { createdAt: 'desc' }
+            }),
+            prisma.user.count()
+        ]);
+
+        res.json({
+            data: users,
+            pagination: {
+                total,
+                page,
+                limit,
+                totalPages: Math.ceil(total / limit)
+            }
         });
-        res.json(users);
     } catch (error) {
         console.error('Fetch Users Error:', error);
         res.status(500).json({ error: 'Failed to fetch users' });

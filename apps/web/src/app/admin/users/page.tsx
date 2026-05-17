@@ -9,19 +9,31 @@ export default function AdminUsersPage() {
     const { data: session, status } = useSession();
     const [users, setUsers] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
+    const [page, setPage] = useState(1);
+    const [totalPages, setTotalPages] = useState(1);
+    const [totalUsers, setTotalUsers] = useState(0);
 
     const isAdmin = (session?.user as any)?.role === 'ADMIN';
 
     useEffect(() => {
         if (status === "authenticated" && isAdmin) {
-            fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/users`, {
+            setLoading(true);
+            fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/users?page=${page}&limit=20`, {
                 headers: {
                     "Authorization": `Bearer ${(session as any).appToken}`
                 }
             })
                 .then(res => res.json())
                 .then(data => {
-                    setUsers(data);
+                    if (data.data) {
+                        setUsers(data.data);
+                        setTotalPages(data.pagination.totalPages);
+                        setTotalUsers(data.pagination.total);
+                    } else {
+                        // Fallback in case API is still returning array directly
+                        setUsers(data);
+                        setTotalUsers(data.length);
+                    }
                     setLoading(false);
                 })
                 .catch(err => {
@@ -29,7 +41,7 @@ export default function AdminUsersPage() {
                     setLoading(false);
                 });
         }
-    }, [status, isAdmin, session]);
+    }, [status, isAdmin, session, page]);
 
     if (status === "loading" || (loading && isAdmin)) {
         return (
@@ -73,7 +85,7 @@ export default function AdminUsersPage() {
                         </div>
                         <div className="bg-gray-50 border border-gray-100 px-6 py-3 rounded-none flex items-center gap-4">
                             <Users className="w-5 h-5 text-gray-400" />
-                            <span className="text-xs font-bold text-gray-900 uppercase tracking-widest">{users.length} Active Users</span>
+                            <span className="text-xs font-bold text-gray-900 uppercase tracking-widest">{totalUsers} Active Users</span>
                         </div>
                     </div>
                 </div>
@@ -223,6 +235,28 @@ export default function AdminUsersPage() {
                             </div>
                             <h3 className="text-2xl font-bold uppercase tracking-tighter text-gray-900 mb-4">No Users Found</h3>
                             <p className="text-gray-400 text-xs max-w-sm font-medium">Students will appear here once they enroll in the curriculum.</p>
+                        </div>
+                    )}
+
+                    {totalPages > 1 && (
+                        <div className="flex justify-between items-center px-10 py-6 border-t border-gray-100 bg-gray-50">
+                            <button
+                                disabled={page === 1}
+                                onClick={() => setPage(p => Math.max(1, p - 1))}
+                                className="px-6 py-3 bg-white border border-gray-200 text-[10px] font-bold uppercase tracking-widest text-gray-900 disabled:opacity-50 hover:bg-gray-100 transition-colors shadow-sm"
+                            >
+                                Previous
+                            </button>
+                            <span className="text-[10px] font-bold uppercase tracking-widest text-gray-400">
+                                Page {page} of {totalPages}
+                            </span>
+                            <button
+                                disabled={page === totalPages}
+                                onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+                                className="px-6 py-3 bg-white border border-gray-200 text-[10px] font-bold uppercase tracking-widest text-gray-900 disabled:opacity-50 hover:bg-gray-100 transition-colors shadow-sm"
+                            >
+                                Next
+                            </button>
                         </div>
                     )}
                 </div>

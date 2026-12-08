@@ -60,12 +60,10 @@ export const processVideo = async (fileKey: string, videoId: string): Promise<{ 
     const iv = crypto.randomBytes(16).toString('hex');
     fs.writeFileSync(keyPath, key);
 
-    let apiBase = process.env.API_URL || "";
-    if (apiBase && !apiBase.includes('/api/v1/lms')) {
-        apiBase = `${apiBase.replace(/\/$/, '')}/api/v1/lms`;
-    }
-    const keyUrl = `${apiBase}/videos/${videoId}/key`;
-    fs.writeFileSync(keyInfoPath, `${keyUrl}\n${keyPath}\n${iv}`);
+    // FFmpeg needs a key URI to write into the playlist, but no URL ever serves this key:
+    // the player strips the tag and receives the key through the API's ECDH handshake instead.
+    const keyUri = `urn:lms:video-key:${videoId}`;
+    fs.writeFileSync(keyInfoPath, `${keyUri}\n${keyPath}\n${iv}`);
 
     // 3. Transcode & Encrypt into Multiple Variants (ABR)
     console.log('Starting FFmpeg ABR...');

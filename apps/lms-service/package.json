@@ -1,8 +1,8 @@
 {
   "name": "lms-service",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "API for the LMS demo: auth, video catalogue, secure playback and admin",
+  "main": "dist/index.js",
   "scripts": {
     "dev": "nodemon src/index.ts",
     "build": "tsc",
@@ -18,19 +18,16 @@
     "@aws-sdk/cloudfront-signer": "^3.1005.0",
     "@aws-sdk/s3-request-presigner": "^3.969.0",
     "@prisma/client": "^5.22.0",
-    "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "dotenv": "^17.2.3",
     "express": "^5.2.1",
     "google-auth-library": "^10.5.0",
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.1.1",
-    "razorpay": "^2.9.6",
     "sharp": "^0.34.5",
     "uuid": "^8.3.2"
   },
   "devDependencies": {
-    "@types/cookie-parser": "^1.4.10",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/jsonwebtoken": "^9.0.10",

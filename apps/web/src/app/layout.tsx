@@ -3,7 +3,6 @@ import { Inter, Outfit, Lato } from "next/font/google";
 import "./globals.css";
 import { Providers } from "./Providers";
 import Navbar from "@/components/Navbar";
-import Script from "next/script";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 const outfit = Outfit({ subsets: ["latin"], variable: "--font-outfit" });
@@ -11,7 +10,7 @@ const lato = Lato({ subsets: ["latin"], weight: "700", variable: "--font-lato" }
 
 export const metadata: Metadata = {
   title: "lms.amberbisht",
-  description: "Enterprise Grade Educational Infrastructure",
+  description: "Demo LMS: AES-128 encrypted HLS video with signed CloudFront URLs and an ECDH key handshake.",
 };
 
 export default function RootLayout({
@@ -26,7 +25,6 @@ export default function RootLayout({
           <Navbar />
           {children}
         </Providers>
-        <Script src="https://checkout.razorpay.com/v1/checkout.js" strategy="lazyOnload" />
       </body>
     </html>
   );

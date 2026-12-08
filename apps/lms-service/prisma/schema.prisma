@@ -1,6 +1,5 @@
-
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
+// Prisma schema for the LMS demo.
+// Docs: https://pris.ly/d/prisma-schema
 
 generator client {
   provider      = "prisma-client-js"
@@ -17,15 +16,19 @@ enum Role {
   ADMIN
 }
 
+enum VideoStatus {
+  PROCESSING // uploaded to S3, Lambda has not reported back yet
+  READY      // transcoded, encrypted and playable
+}
+
 model User {
-  id        String   @id @default(uuid())
-  email     String   @unique
-  role      Role     @default(USER)
-  courses   Course[] @relation("UserCourses")
+  id        String         @id @default(uuid())
+  email     String         @unique
+  role      Role           @default(USER)
   ipLogs    IPLog[]
   flags     SecurityFlag[]
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
 }
 
 model IPLog {
@@ -47,58 +50,28 @@ model SecurityFlag {
   id        String   @id @default(uuid())
   userId    String
   user      User     @relation(fields: [userId], references: [id])
-  type      String   // e.g. RAPID_DOWNLOAD, MULTI_IP
-  severity  String   // LOW, MEDIUM, HIGH
+  type      String // e.g. RAPID_DOWNLOAD
+  severity  String // LOW, MEDIUM, HIGH
   metadata  Json?
   createdAt DateTime @default(now())
 
   @@index([userId])
 }
 
-model Course {
-  id          String    @id @default(uuid())
-  title       String
-  slug        String    @unique
-  description String?
-  imageUrl    String?   @map("image_url")
-  price       Float     @default(0)
-  active      Boolean   @default(true)
-  lectures    Lecture[]
-  users       User[]    @relation("UserCourses")
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
-}
+model Video {
+  id           String  @id @default(uuid())
+  title        String
+  description  String? @db.Text // Markdown
+  thumbnailUrl String? @map("thumbnail_url") // S3 key, signed on read
 
-model Lecture {
-  id        String   @id @default(uuid())
-  title     String
-  section   String?  // Grouping heading (e.g., "Introduction")
-  description String? @db.Text // Markdown content
-  videoUrl  String?  @map("video_url")
-  imageUrl  String?  @map("image_url")
-  
-  // Encryption Details for Custom Decryption
+  // Filled in by the Lambda callback once transcoding finishes
+  videoUrl      String?  @map("video_url") // HLS master playlist
   encryptionKey String?  @map("encryption_key") // Hex-encoded AES-128 key
-  iv            String?  // Hex-encoded Initialization Vector
-
-  videoAssetId String?     @unique @map("video_asset_id")
-  videoAsset   VideoAsset? @relation(fields: [videoAssetId], references: [id])
-
-  courseId  String   @map("course_id")
-  course    Course   @relation(fields: [courseId], references: [id])
-  
-  order     Int      @default(0)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-}
-
-model VideoAsset {
-  id            String   @id @default(uuid())
-  name          String?  // Original filename or title
-  videoUrl      String   @map("video_url")
-  encryptionKey String?  @map("encryption_key")
-  iv            String?
+  iv            String? // Hex-encoded initialization vector
   qualities     String[] @default([]) // e.g. ["1080p", "480p"]
-  lecture       Lecture?
-  createdAt     DateTime @default(now())
+
+  status    VideoStatus @default(PROCESSING)
+  published Boolean     @default(false)
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
 }

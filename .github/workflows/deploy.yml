@@ -6,9 +6,7 @@ on:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME_GATEWAY: amber-bisht/lms-gateway
   IMAGE_NAME_LMS: amber-bisht/lms-service
-  IMAGE_NAME_STUDENT: amber-bisht/lms-student-service
 
 jobs:
   build-and-push:
@@ -29,26 +27,12 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push Gateway
-        uses: docker/build-push-action@v5
-        with:
-          context: ./apps/gateway
-          push: true
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_GATEWAY }}:latest
-
       - name: Build and push LMS Service
         uses: docker/build-push-action@v5
         with:
           context: ./apps/lms-service
           push: true
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LMS }}:latest
-
-      - name: Build and push Student Service
-        uses: docker/build-push-action@v5
-        with:
-          context: ./apps/student-service
-          push: true
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_STUDENT }}:latest
 
   deploy-backend:
     name: Deploy to VPS
@@ -84,7 +68,8 @@ jobs:
             # Log into GHCR to pull private images
             echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
 
-            # Pull new images and restart
+            # Pull the new image and restart. --remove-orphans stops the old gateway and
+            # student-service containers, which would otherwise keep holding port 5004.
             export GITHUB_REPOSITORY_OWNER=amber-bisht
             docker compose pull
-            docker compose up -d
+            docker compose up -d --remove-orphans

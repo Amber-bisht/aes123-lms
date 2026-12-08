@@ -1,0 +1,119 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
+import { Loader2, X } from "lucide-react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import VideoPlayer from "@/components/VideoPlayer";
+import { api, ApiError } from "@/lib/api";
+import { Video } from "@/types";
+
+interface PlayerModalProps {
+    video: Pick<Video, "id" | "title" | "description" | "thumbnailUrl">;
+    appToken: string;
+    userEmail?: string;
+    onClose: () => void;
+    /** The API rejected the app token (expired or revoked). */
+    onAuthError: () => void;
+}
+
+/**
+ * Full-screen overlay that plays one video.
+ * Mount it with `key={video.id}` so switching videos starts from a clean state.
+ * Only ever rendered in the browser, after a click or once the session is known.
+ */
+export default function PlayerModal({ video, appToken, userEmail, onClose, onAuthError }: PlayerModalProps) {
+    const [src, setSrc] = useState<string | null>(null);
+    const [error, setError] = useState<string | null>(null);
+
+    // Ask the API for a short-lived signed playlist URL
+    useEffect(() => {
+        let cancelled = false;
+
+        api<{ videoUrl: string }>(`/videos/${video.id}/play`, appToken)
+            .then((data) => {
+                if (!cancelled) setSrc(data.videoUrl);
+            })
+            .catch((err: unknown) => {
+                if (cancelled) return;
+                if (err instanceof ApiError && err.isAuthError) onAuthError();
+                else setError(err instanceof Error ? err.message : "Failed to load video");
+            });
+
+        return () => {
+            cancelled = true;
+        };
+        // onAuthError is intentionally left out: it is only called, never read during render
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [video.id, appToken]);
+
+    // Escape closes the overlay, and the page behind it does not scroll
+    useEffect(() => {
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === "Escape" && !document.fullscreenElement) onClose();
+        };
+        document.addEventListener("keydown", onKeyDown);
+        const previousOverflow = document.body.style.overflow;
+        document.body.style.overflow = "hidden";
+
+        return () => {
+            document.removeEventListener("keydown", onKeyDown);
+            document.body.style.overflow = previousOverflow;
+        };
+    }, [onClose]);
+
+    // Rendered into <body> so it sits above the sticky navbar whatever stacking context the caller is in
+    return createPortal(
+        <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={video.title}
+            className="fixed inset-0 z-[120] bg-black/90 backdrop-blur-sm overflow-y-auto"
+            onClick={onClose}
+        >
+            <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-10" onClick={(e) => e.stopPropagation()}>
+                <div className="flex items-start justify-between gap-6 mb-6">
+                    <h2 className="text-xl sm:text-2xl font-bold uppercase tracking-tight text-white leading-tight">
+                        {video.title}
+                    </h2>
+                    <button
+                        onClick={onClose}
+                        aria-label="Close player"
+                        className="shrink-0 p-2 text-white/60 hover:text-white hover:bg-white/10 transition-colors"
+                    >
+                        <X className="w-5 h-5" />
+                    </button>
+                </div>
+
+                <div className="relative aspect-video bg-black">
+                    {src ? (
+                        <VideoPlayer
+                            src={src}
+                            videoId={video.id}
+                            appToken={appToken}
+                            userEmail={userEmail}
+                            poster={video.thumbnailUrl ?? undefined}
+                        />
+                    ) : error ? (
+                        <div className="absolute inset-0 flex items-center justify-center text-center p-8">
+                            <p className="text-[11px] font-bold uppercase tracking-widest text-white/60">{error}</p>
+                        </div>
+                    ) : (
+                        <div className="absolute inset-0 flex flex-col items-center justify-center gap-4">
+                            <Loader2 className="w-8 h-8 animate-spin text-white/60" />
+                            <p className="text-[10px] font-bold uppercase tracking-widest text-white/40">Loading video</p>
+                        </div>
+                    )}
+                </div>
+
+                {video.description && (
+                    <div className="mt-8 max-w-3xl text-sm leading-relaxed text-white/70 [&_a]:underline [&_code]:bg-white/10 [&_code]:px-1 [&_h1]:text-lg [&_h1]:font-bold [&_h1]:text-white [&_h1]:mb-3 [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-white [&_h2]:mb-3 [&_h3]:font-bold [&_h3]:text-white [&_h3]:mb-2 [&_li]:mb-1 [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:mb-4 [&_p]:mb-4 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:mb-4">
+                        <ReactMarkdown remarkPlugins={[remarkGfm]}>{video.description}</ReactMarkdown>
+                    </div>
+                )}
+            </div>
+        </div>,
+        document.body
+    );
+}

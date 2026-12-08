@@ -3,22 +3,22 @@
 import { useState } from "react";
 import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
-import { LogOut, LayoutDashboard, Menu as MenuIcon, X } from "lucide-react";
+import { LogOut, ShieldCheck, Menu as MenuIcon, X } from "lucide-react";
 import { useSession, signOut } from "next-auth/react";
 import { useAuthUI } from "@/context/AuthContext";
 import AuthModal from "@/components/AuthModal";
 
 export default function Navbar() {
     const { isAuthModalOpen, openAuthModal, closeAuthModal } = useAuthUI();
-    const { status } = useSession();
+    const { data: session, status } = useSession();
     const isAuthenticated = status === "authenticated";
+    const isAdmin = session?.user?.role === "ADMIN";
     const [isMenuOpen, setIsMenuOpen] = useState(false);
 
     const toggleMenu = () => setIsMenuOpen(!isMenuOpen);
 
     const NavLinks = () => (
         <>
-            <Link href="/courses" onClick={() => setIsMenuOpen(false)} className="text-[11px] font-bold uppercase tracking-widest text-gray-500 hover:text-gray-900 transition-colors">Courses</Link>
             <a
                 href="https://github.com/Amber-bisht/aes128-lms-admin-lambda-nextjs"
                 target="_blank"
@@ -28,28 +28,28 @@ export default function Navbar() {
             >
                 GitHub
             </a>
+            {isAdmin && (
+                <Link
+                    href="/admin"
+                    onClick={() => setIsMenuOpen(false)}
+                    className="text-[11px] font-bold uppercase tracking-widest text-gray-500 hover:text-gray-900 transition-colors flex items-center gap-2"
+                >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    Admin
+                </Link>
+            )}
             {isAuthenticated ? (
-                <>
-                    <Link
-                        href="/dashboard"
-                        onClick={() => setIsMenuOpen(false)}
-                        className="text-[11px] font-bold uppercase tracking-widest text-gray-500 hover:text-gray-900 transition-colors flex items-center gap-2 group/nav"
-                    >
-                        <LayoutDashboard className="w-3.5 h-3.5" />
-                        Dashboard
-                    </Link>
-                    <button
-                        onClick={() => { signOut(); setIsMenuOpen(false); }}
-                        className="text-[11px] font-bold uppercase tracking-widest text-gray-500 hover:text-red-600 transition-colors cursor-pointer flex items-center gap-2 group/nav"
-                    >
-                        <LogOut className="w-3.5 h-3.5" />
-                        Sign Out
-                    </button>
-                </>
+                <button
+                    onClick={() => { signOut({ callbackUrl: "/" }); setIsMenuOpen(false); }}
+                    className="text-[11px] font-bold uppercase tracking-widest text-gray-500 hover:text-red-600 transition-colors cursor-pointer flex items-center gap-2"
+                >
+                    <LogOut className="w-3.5 h-3.5" />
+                    Sign Out
+                </button>
             ) : (
                 <button
                     onClick={() => { openAuthModal(); setIsMenuOpen(false); }}
-                    className="bg-gray-900 text-white px-8 py-3 rounded-sm text-[10px] font-bold uppercase tracking-widest hover:bg-gray-900 transition-all shadow-xl shadow-gray-100"
+                    className="bg-gray-900 text-white px-8 py-3 rounded-sm text-[10px] font-bold uppercase tracking-widest hover:bg-gray-700 transition-all shadow-xl shadow-gray-100"
                 >
                     Sign In
                 </button>

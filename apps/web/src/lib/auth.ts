@@ -19,6 +19,7 @@ export const authOptions: NextAuthOptions = {
         async signIn({ user, account }) {
             if (account?.provider === "google" && account.id_token) {
                 try {
+                    // Exchange the Google ID token for the API's own JWT
                     const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/auth/google`, {
                         method: "POST",
                         headers: { "Content-Type": "application/json" },
@@ -29,8 +30,8 @@ export const authOptions: NextAuthOptions = {
 
                     if (res.ok && data.token) {
                         // Attach app token to user object temporarily to persist in jwt callback
-                        (user as any).appToken = data.token;
-                        (user as any).role = data.user.role;
+                        user.appToken = data.token;
+                        user.role = data.user.role;
                         return true;
                     }
                     return false;
@@ -43,15 +44,15 @@ export const authOptions: NextAuthOptions = {
         },
         async jwt({ token, user }) {
             if (user) {
-                token.appToken = (user as any).appToken;
-                token.role = (user as any).role;
+                token.appToken = user.appToken;
+                token.role = user.role;
             }
             return token;
         },
         async session({ session, token }) {
             if (session.user) {
-                (session as any).appToken = token.appToken;
-                (session as any).user.role = token.role;
+                session.appToken = token.appToken;
+                session.user.role = token.role;
             }
             return session;
         },

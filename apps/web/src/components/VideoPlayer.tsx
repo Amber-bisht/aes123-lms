@@ -1,19 +1,21 @@
+"use client";
 
 import { useEffect, useRef, useState } from "react";
 import Hls from "hls.js";
 import { Settings, ShieldAlert, Play, Pause, Volume2, VolumeX, Maximize, Minimize, RotateCcw } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
+import { API_URL } from "@/lib/api";
 import "../styles/video-controls.css";
 
 interface VideoPlayerProps {
-    src: string; // URL to m3u8 (Method=NONE)
-    courseId: string;
-    lectureId: string;
+    src: string; // Signed URL to the HLS master playlist
+    videoId: string;
     appToken: string;
     userEmail?: string;
+    poster?: string;
 }
 
-export default function VideoPlayer({ src, courseId, lectureId, appToken, userEmail }: VideoPlayerProps) {
+export default function VideoPlayer({ src, videoId, appToken, userEmail, poster }: VideoPlayerProps) {
     const videoRef = useRef<HTMLVideoElement>(null);
     const hlsRef = useRef<Hls | null>(null);
     const workerRef = useRef<Worker | null>(null);
@@ -72,9 +74,8 @@ export default function VideoPlayer({ src, courseId, lectureId, appToken, userEm
                             workerRef.current.postMessage({
                                 type: 'INIT',
                                 config: {
-                                    apiUrl: process.env.NEXT_PUBLIC_API_URL,
-                                    courseId,
-                                    lectureId,
+                                    apiUrl: API_URL,
+                                    videoId,
                                     appToken
                                 }
                             });
@@ -157,9 +158,10 @@ export default function VideoPlayer({ src, courseId, lectureId, appToken, userEm
             }
             if (workerRef.current) {
                 workerRef.current.terminate();
+                workerRef.current = null; // A terminated worker must never be reused
             }
         };
-    }, [src, courseId, lectureId, appToken]);
+    }, [src, videoId, appToken]);
 
     const [isPlaying, setIsPlaying] = useState(false);
     const [currentTime, setCurrentTime] = useState(0);
@@ -410,7 +412,7 @@ export default function VideoPlayer({ src, courseId, lectureId, appToken, userEm
                 ref={videoRef} 
                 onClick={togglePlay}
                 className="w-full h-full cursor-pointer"
-                poster="/placeholder-video.jpg"
+                poster={poster}
                 playsInline
             />
             

@@ -1,103 +1,73 @@
-import Link from "next/link";
-import { Youtube, Twitter, Instagram, Linkedin } from "lucide-react";
-import { getServerSession } from "next-auth/next";
-import { authOptions } from "@/lib/auth";
-import HeroSection from "@/components/HeroSection";
-import CourseGrid from "@/components/CourseGrid";
-import Philosophy from "@/components/Philosophy";
+import { Suspense } from "react";
+import VideoGallery from "@/components/VideoGallery";
+import { Video } from "@/types";
 
-async function getCourses(token?: string) {
+// Always rendered per request: the list changes whenever an admin publishes, and thumbnail URLs are signed
+export const dynamic = "force-dynamic";
+
+// The public catalogue. Returns null when the API cannot be reached.
+async function getVideos(): Promise<Video[] | null> {
   try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 5000);
-
-    const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/courses`, {
+    const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/videos`, {
       cache: "no-store",
-      headers: token ? { "Authorization": `Bearer ${token}` } : {},
-      signal: controller.signal
+      signal: AbortSignal.timeout(5000),
     });
 
-    clearTimeout(timeoutId);
-
-    if (!res.ok) return [];
+    if (!res.ok) return null;
     return res.json();
   } catch (error) {
-    console.warn("Failed to fetch courses during build/runtime.", error);
-    return [];
+    console.warn("Failed to fetch videos.", error);
+    return null;
   }
 }
 
 export default async function Home() {
-  const session = await getServerSession(authOptions);
-  const courses = await getCourses((session as any)?.appToken);
+  const videos = await getVideos();
 
   return (
-    <div className="min-h-screen bg-white text-gray-900 relative overflow-hidden font-sans selection:bg-gray-900 selection:text-white">
-
+    <div className="min-h-screen flex flex-col bg-white text-gray-900 relative font-sans selection:bg-gray-900 selection:text-white">
       {/* Background Mesh & Grid */}
       <div className="fixed inset-0 bg-gradient-mesh opacity-80 z-0 pointer-events-none" />
       <div className="fixed inset-0 bg-grid opacity-100 z-0 pointer-events-none" />
 
-      <main className="relative z-10">
-        <HeroSection />
+      <main className="relative z-10 flex-1 w-full max-w-[1240px] mx-auto px-6 pt-14 pb-24">
+        <header className="max-w-3xl mb-14">
+          <p className="text-[10px] font-bold uppercase tracking-[0.4em] text-emerald-600 mb-4">Demo project</p>
+          <h1 className="text-4xl md:text-6xl font-black tracking-tighter leading-[0.95] uppercase mb-6">
+            Encrypted video streaming
+          </h1>
+          <p className="text-lg text-gray-600 font-medium leading-relaxed">
+            Every video here is AES-128 encrypted HLS, served through signed CloudFront URLs. The key
+            reaches your browser over a per-session ECDH handshake. Sign in with Google to play one.
+          </p>
+        </header>
 
-        {/* Courses Section */}
-        <section id="courses" className="max-w-[1240px] mx-auto px-6 py-16">
-          <CourseGrid courses={courses} session={session} />
-        </section>
-
-        {/* Philosophy Section */}
-        <Philosophy />
+        {videos ? (
+          <Suspense>
+            <VideoGallery videos={videos} />
+          </Suspense>
+        ) : (
+          <div className="py-24 bg-white border border-gray-100 text-center">
+            <p className="text-[11px] font-bold uppercase tracking-widest text-gray-400">
+              Videos could not be loaded. Please try again in a moment.
+            </p>
+          </div>
+        )}
       </main>
-      {/* Footer */}
-      <footer className="relative pt-40 pb-20 bg-black text-white overflow-hidden border-t border-white/10 uppercase">
-        {/* Background Text Effect - AMBERBISHT */}
-        <div className="absolute top-[30%] left-1/2 -translate-x-1/2 w-full text-center select-none pointer-events-none z-0 px-4">
-          <div className="text-[12vw] font-black tracking-tighter text-white/[0.06] leading-none uppercase italic">
-            Amberbisht
-          </div>
-        </div>
 
-        <div className="max-w-[1240px] mx-auto px-6 relative z-10">
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-16 mb-24">
-            <div className="md:col-span-2">
-              <Link href="/" className="inline-block font-black text-4xl tracking-tighter mb-8 italic text-white flex items-center gap-1 group">
-                lms.<span className="text-amber-500 group-hover:text-amber-400 transition-colors">amberbisht</span>
-              </Link>
-              <p className="text-gray-400 max-w-sm font-medium leading-relaxed normal-case">
-                Building the next generation of 100x developers. Quality content, architectural patterns, and real-world impact.
-              </p>
-            </div>
-
-            <div className="space-y-8">
-              <h3 className="text-[11px] font-black uppercase tracking-widest text-emerald-400">Company</h3>
-              <nav className="flex flex-col gap-5">
-                <Link href="#" className="text-[12px] font-bold text-gray-400 hover:text-white transition-all uppercase tracking-widest leading-none">Terms & Conditions</Link>
-                <Link href="#" className="text-[12px] font-bold text-gray-400 hover:text-white transition-all uppercase tracking-widest leading-none">Privacy Policy</Link>
-                <Link href="#" className="text-[12px] font-bold text-gray-400 hover:text-white transition-all uppercase tracking-widest leading-none">Refund & Cancellation</Link>
-              </nav>
-            </div>
-
-            <div className="space-y-10 flex flex-col md:items-end">
-              <div className="flex gap-4">
-                <div className="w-12 h-12 bg-white/5 border border-white/10 rounded-2xl flex items-center justify-center hover:bg-white/10 transition-colors cursor-pointer group">
-                  <Youtube className="w-5 h-5 text-gray-400 group-hover:text-white transition-colors" />
-                </div>
-                <div className="w-12 h-12 bg-white/5 border border-white/10 rounded-2xl flex items-center justify-center hover:bg-white/10 transition-colors cursor-pointer group">
-                  <Twitter className="w-5 h-5 text-gray-400 group-hover:text-white transition-colors" />
-                </div>
-                <div className="w-12 h-12 bg-white/5 border border-white/10 rounded-2xl flex items-center justify-center hover:bg-white/10 transition-colors cursor-pointer group">
-                  <Instagram className="w-5 h-5 text-gray-400 group-hover:text-white transition-colors" />
-                </div>
-                <div className="w-12 h-12 bg-white/5 border border-white/10 rounded-2xl flex items-center justify-center hover:bg-white/10 transition-colors cursor-pointer group">
-                  <Linkedin className="w-5 h-5 text-gray-400 group-hover:text-white transition-colors" />
-                </div>
-              </div>
-              <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest text-center md:text-right">
-                © 2026 lms.amberbisht. All rights reserved.
-              </p>
-            </div>
-          </div>
+      <footer className="relative z-10 border-t border-gray-100 bg-white">
+        <div className="max-w-[1240px] mx-auto px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-[10px] font-bold uppercase tracking-widest text-gray-400">
+          <span>
+            lms.<span className="text-amber-500">amberbisht</span> · a demo by Amber Bisht
+          </span>
+          <a
+            href="https://github.com/Amber-bisht/aes128-lms-admin-lambda-nextjs"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hover:text-gray-900 transition-colors"
+          >
+            Source on GitHub
+          </a>
         </div>
       </footer>
     </div>

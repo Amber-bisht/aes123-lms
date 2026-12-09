@@ -24,25 +24,48 @@ interface PlayerModalProps {
  * Only ever rendered in the browser, after a click or once the session is known.
  */
 export default function PlayerModal({ video, appToken, userEmail, onClose, onAuthError }: PlayerModalProps) {
-    const [src, setSrc] = useState<string | null>(null);
+    // The playlist URL stays the same for the whole session; only its signature is replaced
+    const [playback, setPlayback] = useState<{ src: string; signedQuery: string } | null>(null);
     const [error, setError] = useState<string | null>(null);
 
-    // Ask the API for a short-lived signed playlist URL
+    // Signed playlist URLs are short-lived. Ask for one to start, then renew it before it
+    // runs out, for as long as the player is open.
     useEffect(() => {
         let cancelled = false;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let renewAfterMs = 0;
+        let lastSignedAt = 0;
 
-        api<{ videoUrl: string }>(`/videos/${video.id}/play`, appToken)
-            .then((data) => {
-                if (!cancelled) setSrc(data.videoUrl);
-            })
-            .catch((err: unknown) => {
-                if (cancelled) return;
-                if (err instanceof ApiError && err.isAuthError) onAuthError();
-                else setError(err instanceof Error ? err.message : "Failed to load video");
-            });
+        const sign = (renew: boolean) => {
+            clearTimeout(timer);
+            api<{ videoUrl: string; expiresIn: number }>(`/videos/${video.id}/play${renew ? "?renew=1" : ""}`, appToken)
+                .then(({ videoUrl, expiresIn }) => {
+                    if (cancelled) return;
+                    const [src, signedQuery = ""] = videoUrl.split("?");
+                    setPlayback((current) => ({ src: current?.src ?? src, signedQuery }));
+                    lastSignedAt = Date.now();
+                    renewAfterMs = Math.max(5, expiresIn * 0.6) * 1000;
+                    timer = setTimeout(() => sign(true), renewAfterMs);
+                })
+                .catch((err: unknown) => {
+                    if (cancelled) return;
+                    if (err instanceof ApiError && err.isAuthError) onAuthError();
+                    else if (renew) timer = setTimeout(() => sign(true), 15000); // Keep trying; the current signature may still be valid
+                    else setError(err instanceof Error ? err.message : "Failed to load video");
+                });
+        };
+        sign(false);
+
+        // A tab that was asleep can wake up with an expired signature: renew straight away
+        const onVisible = () => {
+            if (document.visibilityState === "visible" && lastSignedAt && Date.now() - lastSignedAt > renewAfterMs) sign(true);
+        };
+        document.addEventListener("visibilitychange", onVisible);
 
         return () => {
             cancelled = true;
+            clearTimeout(timer);
+            document.removeEventListener("visibilitychange", onVisible);
         };
         // onAuthError is intentionally left out: it is only called, never read during render
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -87,9 +110,10 @@ export default function PlayerModal({ video, appToken, userEmail, onClose, onAut
                 </div>
 
                 <div className="relative aspect-video bg-black">
-                    {src ? (
+                    {playback ? (
                         <VideoPlayer
-                            src={src}
+                            src={playback.src}
+                            signedQuery={playback.signedQuery}
                             videoId={video.id}
                             appToken={appToken}
                             userEmail={userEmail}

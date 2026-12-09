@@ -22,14 +22,34 @@ enum VideoStatus {
   FAILED     // the MediaConvert job failed (see processingError); can be retried
 }
 
+enum PlaybackEventType {
+  PLAY // a signed playlist URL was issued
+  KEY  // the video key was handed out (once per player session)
+}
+
 model User {
-  id        String         @id @default(uuid())
-  email     String         @unique
-  role      Role           @default(USER)
-  ipLogs    IPLog[]
-  flags     SecurityFlag[]
-  createdAt DateTime       @default(now())
-  updatedAt DateTime       @updatedAt
+  id             String          @id @default(uuid())
+  email          String          @unique
+  role           Role            @default(USER)
+  ipLogs         IPLog[]
+  flags          SecurityFlag[]
+  playbackEvents PlaybackEvent[]
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+}
+
+// Server-side record of who was given what. The playback limits and the
+// security flags are worked out from this table, not from anything the browser reports.
+model PlaybackEvent {
+  id        String            @id @default(uuid())
+  userId    String
+  user      User              @relation(fields: [userId], references: [id])
+  videoId   String // not a relation: the record outlives a deleted video
+  type      PlaybackEventType
+  ip        String
+  createdAt DateTime          @default(now())
+
+  @@index([userId, type, createdAt])
 }
 
 model IPLog {
@@ -51,7 +71,7 @@ model SecurityFlag {
   id        String   @id @default(uuid())
   userId    String
   user      User     @relation(fields: [userId], references: [id])
-  type      String // e.g. RAPID_DOWNLOAD
+  type      String // KEY_REQUEST_LIMIT, MANY_IPS
   severity  String // LOW, MEDIUM, HIGH
   metadata  Json?
   createdAt DateTime @default(now())
@@ -72,8 +92,8 @@ model Video {
 
   // Set when the MediaConvert job is submitted
   videoUrl      String?  @map("video_url") // HLS master playlist (S3 key)
-  encryptionKey String?  @map("encryption_key") // Hex-encoded AES-128 key
-  iv            String? // Hex-encoded initialization vector
+  encryptionKey String?  @map("encryption_key") // AES-128 key, encrypted at rest (see services/keyvault.ts)
+  iv            String? // Hex IV shared by every segment (older videos). Null: each segment uses its sequence number.
   qualities     String[] @default([]) // e.g. ["1080p", "480p"]
 
   status    VideoStatus @default(PROCESSING)

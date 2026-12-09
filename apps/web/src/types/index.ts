@@ -24,11 +24,10 @@ export interface AdminUser {
     email: string;
     role: "USER" | "ADMIN";
     createdAt: string;
+    sessionsLast24h: number; // Player sessions started in the last 24 hours, counted by the API
     ipLogs: {
         ip: string;
         userAgent: string | null;
-        city: string | null;
-        country: string | null;
         deviceFingerprint: string | null;
         lastSeen: string;
     }[];

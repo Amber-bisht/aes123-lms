@@ -53,8 +53,9 @@ const rendition = ({ name, height, quality, maxBitrate }: (typeof RENDITIONS)[nu
 
 /**
  * Submits a MediaConvert job that turns one raw upload into AES-128 encrypted HLS.
- * The key and IV are generated here and handed to MediaConvert as a static key, so they
- * exist only in this API's database and reach players through the ECDH handshake.
+ * The key is generated here and handed to MediaConvert as a static key. After that it
+ * exists only in this API's database (encrypted) and reaches players wrapped, through the handshake.
+ * Each segment is encrypted with its own IV, its sequence number, which is the HLS default.
  *
  * Output layout in the public bucket:
  *   videos/<id>/hls/master.m3u8, master_1080p.m3u8, master_480p.m3u8, master_<quality>_00001.ts ...
@@ -66,7 +67,6 @@ export const startTranscode = async (videoId: string, sourceKey: string, { audio
     if (!role) throw new Error('MEDIACONVERT_ROLE_ARN is not set');
 
     const encryptionKey = crypto.randomBytes(16).toString('hex');
-    const iv = crypto.randomBytes(16).toString('hex');
     const outputPrefix = `videos/${videoId}/hls/master`;
 
     const { Job } = await client.send(new CreateJobCommand({
@@ -95,9 +95,9 @@ export const startTranscode = async (videoId: string, sourceKey: string, { audio
                             Encryption: {
                                 Type: 'STATIC_KEY',
                                 EncryptionMethod: 'AES128',
-                                // One IV for every segment: the player decrypts each segment with key + this IV
-                                ConstantInitializationVector: iv,
-                                InitializationVectorInManifest: 'INCLUDE',
+                                // No constant IV: MediaConvert uses each segment's sequence number,
+                                // and the player works out the same value. Nothing to put in the playlist.
+                                InitializationVectorInManifest: 'EXCLUDE',
                                 StaticKeyProvider: {
                                     StaticKeyValue: encryptionKey,
                                     // Written into the playlist as the key URI. Nothing serves the key there:
@@ -118,7 +118,7 @@ export const startTranscode = async (videoId: string, sourceKey: string, { audio
     return {
         jobId: Job.Id,
         encryptionKey,
-        iv,
+        iv: null, // per-segment IVs (see above)
         playlistKey: `${outputPrefix}.m3u8`
     };
 };

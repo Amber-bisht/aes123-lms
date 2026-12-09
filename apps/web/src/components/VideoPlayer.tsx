@@ -8,17 +8,26 @@ import { API_URL } from "@/lib/api";
 import "../styles/video-controls.css";
 
 interface VideoPlayerProps {
-    src: string; // Signed URL to the HLS master playlist
+    src: string; // URL of the HLS master playlist, without its signature
+    signedQuery: string; // Current CloudFront signature (query string). Replaced by the parent before it expires.
     videoId: string;
     appToken: string;
     userEmail?: string;
     poster?: string;
 }
 
-export default function VideoPlayer({ src, videoId, appToken, userEmail, poster }: VideoPlayerProps) {
+export default function VideoPlayer({ src, signedQuery, videoId, appToken, userEmail, poster }: VideoPlayerProps) {
     const videoRef = useRef<HTMLVideoElement>(null);
     const hlsRef = useRef<Hls | null>(null);
     const workerRef = useRef<Worker | null>(null);
+    const [playbackError, setPlaybackError] = useState<string | null>(null);
+    const lastWorkerErrorRef = useRef<string | null>(null);
+
+    // The newest signature, read by the loader for every request without restarting playback
+    const signedQueryRef = useRef(signedQuery);
+    useEffect(() => {
+        signedQueryRef.current = signedQuery;
+    }, [signedQuery]);
     const [levels, setLevels] = useState<{ id: number; height: number; bitrate: number }[]>([]);
     const [currentLevel, setCurrentLevel] = useState<number>(-1); // -1 = Auto
     const [showSettings, setShowSettings] = useState(false);
@@ -47,11 +56,10 @@ export default function VideoPlayer({ src, videoId, appToken, userEmail, poster 
                 }
 
                 load(context: any, config: any, callbacks: any) {
-                    // Inherit CloudFront query parameters from the parent `.m3u8` source URL dynamically
-                    const cfSignatureParams = src.includes('CloudFront-') || src.includes('Policy=') ? src.split('?')[1] : null;
-
-                    if (cfSignatureParams && !context.url.includes('Policy=')) {
-                        context.url = `${context.url}${context.url.includes('?') ? '&' : '?'}${cfSignatureParams}`;
+                    // Every playlist and segment request (and every retry) carries the newest signature,
+                    // so playback continues after the one the player started with has expired
+                    if (signedQueryRef.current) {
+                        context.url = `${context.url.split('?')[0]}?${signedQueryRef.current}`;
                     }
 
                     // Manifest Sanitization: Remove #EXT-X-KEY so HLS.js doesn't fetch keys itself
@@ -87,7 +95,12 @@ export default function VideoPlayer({ src, videoId, appToken, userEmail, poster 
                         const handleMessage = (e: any) => {
                             if (e.data.id === requestId) {
                                 if (e.data.error) {
-                                    callbacks.onError({ code: 500, text: e.data.error }, context);
+                                    lastWorkerErrorRef.current = e.data.error;
+                                    // The API refused the key (for example the playback limit): say so straight away
+                                    if (e.data.status) setPlaybackError(e.data.error);
+                                    // A 4xx (the API refused the key) stops playback at once; anything else is retried,
+                                    // by which time an expired signature has been renewed
+                                    callbacks.onError({ code: e.data.status ?? 500, text: e.data.error }, context);
                                 } else {
                                     callbacks.onSuccess({
                                         url: context.url,
@@ -104,7 +117,9 @@ export default function VideoPlayer({ src, videoId, appToken, userEmail, poster 
                             type: 'DECRYPT_SEGMENT',
                             payload: {
                                 chunkUrl: context.url,
-                                id: requestId
+                                id: requestId,
+                                // Media sequence number: the segment's IV when the video has no shared one
+                                sn: context.frag?.sn
                             }
                         });
 
@@ -147,9 +162,16 @@ export default function VideoPlayer({ src, videoId, appToken, userEmail, poster 
                 }
             });
 
+            // Retries are exhausted: tell the viewer why instead of showing a frozen frame
+            hls.on(Hls.Events.ERROR, (event, data) => {
+                if (data.fatal) {
+                    setPlaybackError(lastWorkerErrorRef.current ?? "Playback failed. Close the player and try again.");
+                }
+            });
+
         } else if (videoRef.current?.canPlayType('application/vnd.apple.mpegurl')) {
             // Native HLS (Doesn't easily expose manual quality toggle without external library)
-            videoRef.current.src = src;
+            videoRef.current.src = signedQueryRef.current ? `${src}?${signedQueryRef.current}` : src;
         }
 
         return () => {
@@ -236,6 +258,7 @@ export default function VideoPlayer({ src, videoId, appToken, userEmail, poster 
 
     const shadowHostRef = useRef<HTMLDivElement>(null);
     const shadowRootRef = useRef<ShadowRoot | null>(null);
+    const sessionStampRef = useRef<string | null>(null);
     const [securityViolation, setSecurityViolation] = useState(false);
 
     // Hardened Watermark Guard (Shadow DOM + MutationObserver)
@@ -255,53 +278,68 @@ export default function VideoPlayer({ src, videoId, appToken, userEmail, poster 
         const shadow = shadowRootRef.current;
         if (!shadow) return;
 
-        // 2. Initial Render of Shadow Content
+        // 2. Render the shadow content. Built from DOM nodes, never from an HTML string,
+        //    so nothing in the viewer's details can be interpreted as markup.
+        if (!sessionStampRef.current) {
+            sessionStampRef.current = `${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+        }
         const renderShadow = () => {
-            shadow.innerHTML = `
-                <style>
-                    .watermark-wrapper {
-                        position: absolute;
-                        pointer-events: none;
-                        user-select: none;
-                        z-index: 9999;
-                        transition: all 2s ease-in-out;
-                        top: ${watermarkPos.top};
-                        left: ${watermarkPos.left};
-                        transform: translate(-50%, -50%);
-                        opacity: 0.12;
-                    }
-                    .content {
-                        display: flex;
-                        flex-direction: column;
-                        align-items: center;
-                        transform: rotate(-12deg);
-                        font-family: sans-serif;
-                    }
-                        .email {
-                            font-size: 10px;
-                            font-weight: 900;
-                            text-transform: uppercase;
-                            letter-spacing: 0.2em;
-                            color: rgba(255, 255, 255, 1);
-                            white-space: nowrap;
-                            text-shadow: 1px 1px 4px rgba(0,0,0,0.8);
-                        }
-                        .id {
-                            font-size: 8px;
-                            font-weight: 700;
-                            color: rgba(255, 255, 255, 0.8);
-                            margin-top: 4px;
-                            text-transform: uppercase;
-                        }
-                    </style>
-                    <div class="watermark-wrapper">
-                        <div class="content">
-                            <span class="email">${userEmail}</span>
-                            <span class="id">SECURE PLAYBACK ID: ${appToken.slice(-8)}</span>
-                        </div>
-                    </div>
-                `;
-            };
+            const style = document.createElement('style');
+            style.textContent = `
+                .watermark-wrapper {
+                    position: absolute;
+                    pointer-events: none;
+                    user-select: none;
+                    z-index: 9999;
+                    transform: translate(-50%, -50%);
+                    opacity: 0.12;
+                }
+                .content {
+                    display: flex;
+                    flex-direction: column;
+                    align-items: center;
+                    transform: rotate(-12deg);
+                    font-family: sans-serif;
+                }
+                .email {
+                    font-size: 10px;
+                    font-weight: 900;
+                    text-transform: uppercase;
+                    letter-spacing: 0.2em;
+                    color: rgba(255, 255, 255, 1);
+                    white-space: nowrap;
+                    text-shadow: 1px 1px 4px rgba(0,0,0,0.8);
+                }
+                .id {
+                    font-size: 8px;
+                    font-weight: 700;
+                    color: rgba(255, 255, 255, 0.8);
+                    margin-top: 4px;
+                    text-transform: uppercase;
+                }
+            `;
+
+            const email = document.createElement('span');
+            email.className = 'email';
+            email.textContent = userEmail;
+
+            // When this viewing started: who and when is what identifies a leaked recording
+            const stamp = document.createElement('span');
+            stamp.className = 'id';
+            stamp.textContent = sessionStampRef.current;
+
+            const content = document.createElement('div');
+            content.className = 'content';
+            content.append(email, stamp);
+
+            const wrapper = document.createElement('div');
+            wrapper.className = 'watermark-wrapper';
+            wrapper.style.top = watermarkPos.top;
+            wrapper.style.left = watermarkPos.left;
+            wrapper.append(content);
+
+            shadow.replaceChildren(style, wrapper);
+        };
 
             renderShadow();
 
@@ -353,7 +391,7 @@ export default function VideoPlayer({ src, videoId, appToken, userEmail, poster 
         }
 
         return () => observer.disconnect();
-    }, [userEmail, watermarkPos, appToken]);
+    }, [userEmail, watermarkPos]);
 
     const handleQualitySelect = (levelId: number) => {
         if (hlsRef.current) {
@@ -404,6 +442,13 @@ export default function VideoPlayer({ src, videoId, appToken, userEmail, poster 
                             Retry & Refresh
                         </button>
                     </div>
+                </div>
+            )}
+
+            {/* Playback could not continue (for example the account hit its playback limit) */}
+            {playbackError && !securityViolation && (
+                <div className="absolute inset-0 z-[90] bg-black/90 flex items-center justify-center p-10 text-center">
+                    <p className="max-w-sm text-[11px] font-bold uppercase tracking-widest leading-relaxed text-white/70">{playbackError}</p>
                 </div>
             )}
 

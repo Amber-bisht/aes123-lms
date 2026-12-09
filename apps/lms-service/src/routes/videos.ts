@@ -1,9 +1,14 @@
 
 import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
+import net from 'net';
 import { prisma } from '../db';
+import { SIGNED_URL_BIND_IP, SIGNED_URL_TTL_SECONDS } from '../config';
 import { authenticateJWT, AuthRequest } from '../middleware/auth';
+import { handshakeLimit, playLimit } from '../middleware/limits';
 import { extractKey, getSignedVideoUrl, signThumbnail } from '../services/cloudfront';
+import { openKey } from '../services/keyvault';
+import { allowKeyRequest, clientIp, recordKeyIssued, recordPlay } from '../services/playback';
 
 const router = Router();
 
@@ -44,61 +49,50 @@ const findPlayableVideo = (id: string, user: AuthRequest['user']) =>
         }
     });
 
-// GET /api/videos/:id/play - short-lived signed playlist URL
-router.get('/videos/:id/play', authenticateJWT, async (req: AuthRequest, res: Response) => {
+// GET /api/videos/:id/play - short-lived signed playlist URL.
+// The player calls this once to start and again with ?renew=1 before the URL runs out.
+router.get('/videos/:id/play', authenticateJWT, playLimit, async (req: AuthRequest, res: Response) => {
     try {
         const video = await findPlayableVideo(String(req.params.id), req.user);
         if (!video || !video.videoUrl) return res.status(404).json({ error: 'Video not found' });
 
-        res.json({ videoUrl: getSignedVideoUrl(extractKey(video.videoUrl)) });
+        const ip = clientIp(req);
+        if (req.query.renew !== '1') {
+            recordPlay(req.user.id, video.id, ip).catch(error => console.error('Playback Log Error:', error));
+        }
+
+        res.json({
+            videoUrl: getSignedVideoUrl(extractKey(video.videoUrl), {
+                expiresIn: SIGNED_URL_TTL_SECONDS,
+                folder: true,
+                ip: SIGNED_URL_BIND_IP && net.isIPv4(ip) ? ip : undefined
+            }),
+            expiresIn: SIGNED_URL_TTL_SECONDS
+        });
     } catch (error) {
         console.error('Play Error:', error);
         res.status(500).json({ error: 'Failed to fetch play information' });
     }
 });
 
-// Remembers which IPs and devices an account plays from, for the admin security table.
-const logAccess = async (req: AuthRequest, userId: string) => {
-    const ip = (
-        req.headers['cf-connecting-ip'] ||
-        req.headers['x-forwarded-for'] ||
-        req.ip ||
-        req.socket.remoteAddress ||
-        'unknown'
-    ).toString().split(',')[0].trim(); // First IP if it's a comma-separated list
-
-    const userAgent = req.headers['user-agent'] || 'unknown';
-    // Simple device fingerprint: hash of the User-Agent
-    const deviceFingerprint = crypto.createHash('sha256').update(userAgent).digest('hex').slice(0, 16);
-
-    // Geo-location from CloudFront headers, when present
-    const city = req.headers['cloudfront-viewer-city']?.toString();
-    const country = req.headers['cloudfront-viewer-country-name']?.toString();
-
-    const id = `iplog_${userId}_${ip.replace(/[:.]/g, '_')}`;
-
-    await prisma.iPLog.upsert({
-        where: { id },
-        update: { lastSeen: new Date(), userAgent, city, country, deviceFingerprint },
-        create: { id, userId, ip, userAgent, city, country, deviceFingerprint }
-    });
-};
-
-// POST /api/videos/:id/handshake - ECDH key exchange.
-// The AES key for the video is returned encrypted with a secret only this browser session can derive.
-router.post('/videos/:id/handshake', authenticateJWT, async (req: AuthRequest, res: Response) => {
+// POST /api/videos/:id/handshake - delivers the video key to one player session.
+//
+// The key is never sent in a readable form. Both sides do an ECDH exchange, derive a
+// one-time wrapping key from it (HKDF), and the server sends the video key wrapped with
+// that (AES-256-GCM). The player unwraps it inside the browser's crypto engine straight
+// into a non-extractable key, so the raw key bytes are not on the wire and not visible
+// to page scripts.
+router.post('/videos/:id/handshake', authenticateJWT, handshakeLimit, async (req: AuthRequest, res: Response) => {
     const { clientPublicKey } = req.body ?? {};
 
-    if (typeof clientPublicKey !== 'string' || !/^[0-9a-f]+$/i.test(clientPublicKey)) {
+    if (typeof clientPublicKey !== 'string' || !/^[0-9a-f]{1,200}$/i.test(clientPublicKey)) {
         return res.status(400).json({ error: 'Client public key is required' });
     }
 
     try {
         const video = await findPlayableVideo(String(req.params.id), req.user);
         if (!video) return res.status(404).json({ error: 'Video not found' });
-        if (!video.encryptionKey || !video.iv) {
-            return res.status(404).json({ error: 'Encryption data missing' });
-        }
+        if (!video.encryptionKey) return res.status(404).json({ error: 'Encryption data missing' });
 
         // 1. Server half of the ECDH exchange
         const serverECDH = crypto.createECDH('prime256v1');
@@ -111,57 +105,36 @@ router.post('/videos/:id/handshake', authenticateJWT, async (req: AuthRequest, r
             return res.status(400).json({ error: 'Invalid client public key' });
         }
 
-        // 2. Log IP and device (never blocks playback)
-        try {
-            await logAccess(req, req.user.id);
-        } catch (logError) {
-            console.error('IP Logging Error (Non-fatal):', logError);
+        // 2. Playback limits, counted on the server. Admins previewing their own uploads are exempt.
+        const userId = req.user.id;
+        if (req.user.role !== 'ADMIN' && !(await allowKeyRequest(userId, video.id, clientIp(req)))) {
+            return res.status(429).json({ error: 'Too many playback requests for this account. Try again later.' });
         }
+        await recordKeyIssued(req, userId, video.id);
 
-        // 3. Derive a 256-bit key from the shared secret and encrypt the video key with it (AES-256-GCM)
-        const vaultKey = crypto.createHash('sha256').update(sharedSecret).digest();
-        const vaultIv = crypto.randomBytes(12);
-        const cipher = crypto.createCipheriv('aes-256-gcm', vaultKey, vaultIv);
+        // 3. One-time wrapping key, bound to this video
+        const salt = crypto.randomBytes(16);
+        const wrappingKey = Buffer.from(
+            crypto.hkdfSync('sha256', sharedSecret, salt, Buffer.from(`lms-video-key:${video.id}`), 32)
+        );
 
-        const payload = JSON.stringify({ key: video.encryptionKey, iv: video.iv });
-        let encryptedPackage = cipher.update(payload, 'utf8', 'hex');
-        encryptedPackage += cipher.final('hex');
+        // 4. Wrap the video key (ciphertext followed by the GCM tag, as WebCrypto expects)
+        const wrapIv = crypto.randomBytes(12);
+        const cipher = crypto.createCipheriv('aes-256-gcm', wrappingKey, wrapIv);
+        const wrappedKey = Buffer.concat([cipher.update(openKey(video.encryptionKey)), cipher.final(), cipher.getAuthTag()]);
 
         res.json({
             serverPublicKey: serverPublicKey.toString('hex'),
-            vaultIv: vaultIv.toString('hex'),
-            authTag: cipher.getAuthTag().toString('hex'),
-            encryptedPackage
+            salt: salt.toString('hex'),
+            wrapIv: wrapIv.toString('hex'),
+            wrappedKey: wrappedKey.toString('hex'),
+            // Older videos use one IV for every segment (it is also in their playlist, so it is not a secret).
+            // Null means the HLS default: each segment's IV is its sequence number.
+            iv: video.iv
         });
     } catch (error) {
         console.error('Handshake Error:', error);
         res.status(500).json({ error: 'Failed to perform secure handshake' });
-    }
-});
-
-const SEVERITIES = ['LOW', 'MEDIUM', 'HIGH'];
-
-// POST /api/security/flag - the player reports suspicious behaviour (e.g. rapid segment downloads)
-router.post('/security/flag', authenticateJWT, async (req: AuthRequest, res: Response) => {
-    const { type, severity, metadata } = req.body ?? {};
-
-    if (typeof type !== 'string' || !type.trim() || type.length > 64) {
-        return res.status(400).json({ error: 'Flag type is required' });
-    }
-
-    try {
-        const flag = await prisma.securityFlag.create({
-            data: {
-                userId: req.user.id,
-                type: type.trim(),
-                severity: SEVERITIES.includes(severity) ? severity : 'MEDIUM',
-                metadata: metadata && typeof metadata === 'object' ? metadata : {}
-            }
-        });
-        res.json({ success: true, flagId: flag.id });
-    } catch (error) {
-        console.error('Security Flag Error:', error);
-        res.status(500).json({ error: 'Failed to record security incident' });
     }
 });
 

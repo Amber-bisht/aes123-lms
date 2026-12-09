@@ -1,7 +1,7 @@
 
 import { Router, Request, Response } from 'express';
+import crypto from 'crypto';
 import { Prisma } from '@prisma/client';
-import { v4 as uuidv4 } from 'uuid';
 import multer from 'multer';
 import sharp from 'sharp';
 import { prisma } from '../db';
@@ -9,6 +9,7 @@ import { authenticateJWT, requireAdmin } from '../middleware/auth';
 import { generateUploadUrl, uploadToS3 } from '../services/s3';
 import { extractKey, signThumbnail } from '../services/cloudfront';
 import { QUALITIES, getTranscodeJob, startTranscode } from '../services/mediaconvert';
+import { sealKey } from '../services/keyvault';
 
 const router = Router();
 
@@ -60,7 +61,8 @@ const submitTranscode = async (id: string, sourceKey: string, options?: { audio?
             jobId: job.jobId,
             processingError: null,
             videoUrl: job.playlistKey,
-            encryptionKey: job.encryptionKey,
+            // Stored encrypted; only the handshake route ever opens it
+            encryptionKey: sealKey(job.encryptionKey),
             iv: job.iv,
             qualities: QUALITIES
         },
@@ -135,7 +137,7 @@ router.post('/videos/upload-url', async (req: Request, res: Response) => {
         return res.status(400).json({ error: 'contentType must be a video type' });
     }
 
-    const id = uuidv4();
+    const id = crypto.randomUUID();
     const ext = /\.([A-Za-z0-9]+)$/.exec(filename)?.[1].toLowerCase() || 'mp4';
     const key = `uploads/${id}.${ext}`;
     const cleanTitle =
@@ -208,8 +210,13 @@ router.patch('/videos/:id', async (req: Request, res: Response) => {
         data.description = typeof description === 'string' && description.trim() ? description : null;
     }
     if (thumbnailUrl !== undefined) {
-        // Stored as an S3 key so it can always be re-signed
-        data.thumbnailUrl = typeof thumbnailUrl === 'string' && thumbnailUrl ? extractKey(thumbnailUrl) : null;
+        // Stored as an S3 key so it can always be re-signed. Only images that came through
+        // /upload-image are accepted, so this field can never point at another object.
+        const key = typeof thumbnailUrl === 'string' && thumbnailUrl ? extractKey(thumbnailUrl) : null;
+        if (key && !/^thumbnails\/[0-9a-f-]{36}\.webp$/.test(key)) {
+            return res.status(400).json({ error: 'thumbnailUrl must be an image uploaded through /upload-image' });
+        }
+        data.thumbnailUrl = key;
     }
     if (published !== undefined) {
         data.published = Boolean(published);
@@ -247,7 +254,7 @@ router.post('/upload-image', upload.single('file'), async (req: Request, res: Re
         return res.status(400).json({ error: 'An image file is required' });
     }
 
-    const key = `thumbnails/${uuidv4()}.webp`;
+    const key = `thumbnails/${crypto.randomUUID()}.webp`;
 
     try {
         const optimized = await sharp(req.file.buffer)
@@ -269,6 +276,7 @@ router.get('/users', async (req: Request, res: Response) => {
     const page = Math.max(parseInt(req.query.page as string) || 1, 1);
     const limit = Math.min(Math.max(parseInt(req.query.limit as string) || 20, 1), 100);
     const skip = (page - 1) * limit;
+    const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
     try {
         const [users, total] = await prisma.$transaction([
@@ -280,8 +288,6 @@ router.get('/users', async (req: Request, res: Response) => {
                         select: {
                             ip: true,
                             userAgent: true,
-                            city: true,
-                            country: true,
                             deviceFingerprint: true,
                             lastSeen: true
                         },
@@ -289,7 +295,12 @@ router.get('/users', async (req: Request, res: Response) => {
                         take: 5 // Latest 5 only
                     },
                     flags: {
-                        orderBy: { createdAt: 'desc' }
+                        orderBy: { createdAt: 'desc' },
+                        take: 20
+                    },
+                    // Player sessions started in the last 24 hours (one key per session)
+                    _count: {
+                        select: { playbackEvents: { where: { type: 'KEY', createdAt: { gte: since } } } }
                     }
                 },
                 orderBy: { createdAt: 'desc' }
@@ -298,7 +309,7 @@ router.get('/users', async (req: Request, res: Response) => {
         ]);
 
         res.json({
-            data: users,
+            data: users.map(({ _count, ...user }) => ({ ...user, sessionsLast24h: _count.playbackEvents })),
             pagination: {
                 total,
                 page,

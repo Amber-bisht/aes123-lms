@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Activity, AlertCircle, AlertTriangle, Calendar, Globe, Loader2, Mail, MapPin, Monitor, Shield, ShieldAlert, ShieldCheck, Smartphone } from "lucide-react";
+import { Activity, AlertCircle, AlertTriangle, Calendar, Globe, Loader2, Mail, Monitor, PlayCircle, Shield, ShieldAlert, ShieldCheck, Smartphone } from "lucide-react";
 import { api } from "@/lib/api";
 import { AdminUser } from "@/types";
 
@@ -18,19 +18,19 @@ const riskColors = {
     HIGH: "text-red-600 bg-red-50 border-red-100",
 };
 
-// Rough account-sharing signal from where and on what a user has played videos
+// Rough account-sharing signal from the addresses and devices a user has played videos on.
+// Everything here was recorded by the API; nothing comes from the viewer's browser.
 function accessSummary(user: AdminUser) {
     const count = (values: (string | null)[]) => new Set(values.filter(Boolean)).size || 1;
 
     const devices = count(user.ipLogs.map((log) => log.deviceFingerprint));
-    const countries = count(user.ipLogs.map((log) => log.country));
     const ips = count(user.ipLogs.map((log) => log.ip));
 
     let risk: keyof typeof riskColors = "LOW";
-    if (countries > 1 || devices > 2 || user.flags.length > 0) risk = "HIGH";
+    if (devices > 2 || user.flags.length > 0) risk = "HIGH";
     else if (devices === 2 || ips > 3) risk = "MEDIUM";
 
-    return { devices, countries, ips, risk };
+    return { devices, ips, risk };
 }
 
 export default function AdminUsers({ appToken }: { appToken: string }) {
@@ -96,7 +96,7 @@ export default function AdminUsers({ appToken }: { appToken: string }) {
                             </thead>
                             <tbody className="divide-y divide-gray-50">
                                 {users.map((user) => {
-                                    const { devices, countries, ips, risk } = accessSummary(user);
+                                    const { devices, ips, risk } = accessSummary(user);
                                     const latest = user.ipLogs[0];
                                     const isMobile = latest?.userAgent?.toLowerCase().includes("mobile");
 
@@ -135,9 +135,9 @@ export default function AdminUsers({ appToken }: { appToken: string }) {
                                                             {risk} risk
                                                         </div>
                                                         <div className="flex items-center gap-2 text-gray-900">
-                                                            <MapPin className="w-3 h-3 text-gray-400" />
+                                                            <PlayCircle className="w-3 h-3 text-gray-400" />
                                                             <span className="text-[10px] font-bold uppercase tracking-tight">
-                                                                {[latest.city, latest.country].filter(Boolean).join(", ") || "Location unknown"}
+                                                                {user.sessionsLast24h} session{user.sessionsLast24h === 1 ? "" : "s"} in 24h
                                                             </span>
                                                         </div>
                                                         <div className="flex items-center gap-4 text-gray-500">
@@ -154,12 +154,6 @@ export default function AdminUsers({ appToken }: { appToken: string }) {
                                                                 </span>
                                                             </div>
                                                         </div>
-                                                        {countries > 1 && (
-                                                            <div className="flex items-center gap-1.5 text-red-500 font-bold uppercase text-[8px] tracking-widest">
-                                                                <AlertTriangle className="w-2.5 h-2.5" />
-                                                                Played from {countries} countries
-                                                            </div>
-                                                        )}
                                                     </div>
                                                 ) : (
                                                     <span className="text-[9px] font-bold uppercase tracking-widest text-gray-300">No playback yet</span>

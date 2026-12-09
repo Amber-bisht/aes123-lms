@@ -2,18 +2,11 @@
 import { Router, Request, Response } from 'express';
 import { OAuth2Client } from 'google-auth-library';
 import jwt from 'jsonwebtoken';
+import { ADMIN_EMAILS, JWT_SECRET } from '../config';
 import { prisma } from '../db';
 
 const router = Router();
 const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
-
-const JWT_SECRET = process.env.JWT_SECRET || 'your-jwt-secret-key';
-
-// Comma-separated list of Google accounts that become admins when they sign in
-const ADMIN_EMAILS = (process.env.ADMIN_EMAILS || '')
-    .split(',')
-    .map(email => email.trim().toLowerCase())
-    .filter(Boolean);
 
 // POST /api/auth/google - exchange a Google ID token for an application JWT
 router.post('/google', async (req: Request, res: Response) => {
@@ -26,30 +19,30 @@ router.post('/google', async (req: Request, res: Response) => {
         });
         const payload = ticket.getPayload();
 
-        if (!payload || !payload.email) {
+        // Only an address Google has verified may be matched against ADMIN_EMAILS
+        if (!payload || !payload.email || payload.email_verified !== true) {
             return res.status(400).json({ error: 'Invalid token' });
         }
 
         const { email } = payload;
-        const isAdmin = ADMIN_EMAILS.includes(email.toLowerCase());
 
-        // Upsert User. An existing admin is never demoted here.
+        // When ADMIN_EMAILS is set it decides the role at every sign-in, in both directions.
+        // When it is empty nobody is promoted and existing roles are left alone.
+        const role = ADMIN_EMAILS.length > 0
+            ? (ADMIN_EMAILS.includes(email.toLowerCase()) ? 'ADMIN' : 'USER')
+            : undefined;
+
         const user = await prisma.user.upsert({
             where: { email },
-            update: {
-                role: isAdmin ? 'ADMIN' : undefined
-            },
-            create: {
-                email,
-                role: isAdmin ? 'ADMIN' : 'USER',
-            },
+            update: { role },
+            create: { email, role: role ?? 'USER' },
         });
 
         // Generate Application JWT
         const appToken = jwt.sign(
             { id: user.id, email: user.email, role: user.role },
             JWT_SECRET,
-            { expiresIn: '24h' }
+            { algorithm: 'HS256', expiresIn: '24h' }
         );
 
         res.json({ token: appToken, user });

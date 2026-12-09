@@ -19,20 +19,19 @@ graph TD
     Web -->|2. list / play| API[API service - Express + Prisma]
 
     subgraph Secure playback
-        User <-->|3. ECDH handshake: encrypted AES key| API
+        User <-->|3. ECDH handshake: wrapped AES key| API
         User -->|4. signed URL| CF[CloudFront]
         CF -->|5. encrypted HLS segments| S3_PUB[S3 processed bucket]
         User -->|6. decrypt in a Web Worker| Worker[Worker thread]
-        Worker -->|7. rapid-download flag| API
     end
 
     Admin((Admin)) -->|a. upload MP4 via presigned URL| S3_RAW[S3 raw bucket]
     Admin -->|b. start processing| API
-    API -->|c. CreateJob with a fresh key + IV| MC[AWS Elemental MediaConvert]
+    API -->|c. CreateJob with a fresh key| MC[AWS Elemental MediaConvert]
     S3_RAW -->|source file| MC
     MC -->|1080p + 480p encrypted HLS| S3_PUB
     API -->|d. GetJob until it finishes| MC
-    API --> DB[(PostgreSQL)]
+    API -->|videos, users, playback log and limits| DB[(PostgreSQL)]
 ```
 
 | Part | Path | What it does |
@@ -47,14 +46,22 @@ MediaConvert replaced an FFmpeg Lambda: Lambda stops after 15 minutes, which lon
 
 ## 🔐 How playback is protected
 
-1. **Encrypted segments.** The API generates a random AES-128 key and IV for each video and hands them to MediaConvert as a static key. Every `.ts` segment in S3 is encrypted with it.
-2. **Signed URLs.** The playlist and segments are only reachable through CloudFront URLs signed for one hour. The public catalogue never contains a video URL.
-3. **ECDH handshake.** The browser generates a P-256 key pair, the API answers with its own, and both derive the same secret. The API sends the video's AES key encrypted with that secret (AES-256-GCM), so the key never crosses the network in the clear.
-4. **Decryption in a Web Worker.** Segments are fetched and decrypted off the main thread, and the key is held as a non-extractable `CryptoKey`.
-5. **Moving watermark.** The viewer's email is drawn over the video inside a closed Shadow DOM and moves every 45 seconds. Removing or hiding it pauses playback.
-6. **Behaviour flags.** If the worker sees segments being pulled much faster than playback needs, it flags the account. Each handshake also logs IP and device, and the admin page turns that into a simple account-sharing risk signal.
+1. **Encrypted segments.** The API generates a random AES-128 key for each video and hands it to MediaConvert as a static key. Every `.ts` segment in S3 is encrypted with it, each with its own IV (its sequence number). In the database the key is itself stored encrypted.
+2. **Short-lived signed URLs.** The playlist and segments are only reachable through CloudFront URLs signed for that one video's folder and valid for 10 minutes. The player asks for a fresh signature before the old one runs out, so long videos keep playing. The public catalogue never contains a video URL.
+3. **Wrapped key delivery.** The key is never sent in a readable form. Browser and API do an ECDH exchange (P-256), derive a one-time wrapping key from it with HKDF, and the API sends the video key wrapped with AES-256-GCM. The player unwraps it inside the browser's crypto engine straight into a non-extractable key, so the raw key is not on the wire and not visible to page scripts.
+4. **Decryption in a Web Worker.** Segments are fetched and decrypted off the main thread.
+5. **Moving watermark.** The viewer's email and the time the session started are drawn over the video inside a closed Shadow DOM and move every 45 seconds. Removing or hiding it pauses playback.
+6. **Limits enforced by the server.** The browser is not asked to report on itself. The API logs every key it hands out and limits them per account (10 per video per hour, 60 per hour overall). Requests beyond that are refused and the account is flagged for the admin, as is an account playing from many addresses in a day.
 
-This raises the cost of casual downloading. It is not DRM: a determined user who controls their own browser can still get the stream.
+This is a deterrent, not DRM. The browser has to be able to decrypt the video, so someone who signs in and writes their own client can still obtain a key. What the design does is keep the key out of reach of anyone without an account and of casual tools, and make heavy use visible and limited on the server.
+
+### Other hardening
+
+- The service refuses to start without `JWT_SECRET` and `VIDEO_KEY_SECRET` (32+ characters each). Keep `VIDEO_KEY_SECRET` safe: without it the stored video keys cannot be opened.
+- Admin routes check the role in the database on every request, and `ADMIN_EMAILS` decides the role at each sign-in. Only Google-verified addresses are accepted.
+- Every route is rate limited. The client address comes from the trusted proxy hops only (`TRUST_PROXY_HOPS`), never from headers a client can set.
+- The web app sends a Content-Security-Policy and the usual no-sniff, no-frame and referrer headers; the API answers with `no-store`.
+- Deleting a video removes its database row only. The original upload and the encrypted output stay in S3.
 
 ---
 
@@ -66,16 +73,15 @@ All routes are served by `apps/lms-service` under `/api`.
 |---|---|---|---|
 | GET | `/api/videos` | Public | Published videos: id, title, description, thumbnail, qualities, date. No video URL, no keys. |
 | POST | `/api/auth/google` | Public | Exchange a Google ID token for the API's JWT (called by NextAuth). |
-| GET | `/api/videos/:id/play` | Signed in | Signed CloudFront playlist URL, valid for one hour. |
-| POST | `/api/videos/:id/handshake` | Signed in | ECDH exchange. Returns the AES key encrypted for this session and logs IP/device. |
-| POST | `/api/security/flag` | Signed in | The player reports rapid segment downloading. |
+| GET | `/api/videos/:id/play` | Signed in | Signed CloudFront playlist URL and its lifetime in seconds. The player calls it again with `?renew=1` before it expires. |
+| POST | `/api/videos/:id/handshake` | Signed in | ECDH exchange. Returns the video key wrapped for this session. Logged and limited per account. |
 | GET | `/api/admin/videos` | Admin | Every video, including processing, failed and unpublished ones. Also checks running MediaConvert jobs and moves them to `READY` or `FAILED`. |
 | POST | `/api/admin/videos/upload-url` | Admin | Creates the video as `PROCESSING` and returns a presigned S3 upload URL. |
 | POST | `/api/admin/videos/:id/process` | Admin | Called when the upload has finished: submits the MediaConvert job. Also retries a failed video. |
 | PATCH | `/api/admin/videos/:id` | Admin | Edit title, description, thumbnail, published. |
 | DELETE | `/api/admin/videos/:id` | Admin | Delete a video (database row only; the S3 files stay). |
 | POST | `/api/admin/upload-image` | Admin | Thumbnail upload, resized and converted to WebP. |
-| GET | `/api/admin/users` | Admin | Paginated users with security flags and access history. |
+| GET | `/api/admin/users` | Admin | Paginated users with security flags, recent sessions and address/device history. |
 
 Admins are the Google accounts listed in `ADMIN_EMAILS`.
 

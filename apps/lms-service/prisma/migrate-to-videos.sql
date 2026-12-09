@@ -85,4 +85,23 @@ DROP TABLE "_UserCourses";
 DROP TABLE "Lecture";
 DROP TABLE "Course";
 
+-- 6. Server-side playback log (who was given which video key, and when)
+CREATE TYPE "PlaybackEventType" AS ENUM ('PLAY', 'KEY');
+
+CREATE TABLE "PlaybackEvent" (
+    "id"        TEXT NOT NULL,
+    "userId"    TEXT NOT NULL,
+    "videoId"   TEXT NOT NULL,
+    "type"      "PlaybackEventType" NOT NULL,
+    "ip"        TEXT NOT NULL,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "PlaybackEvent_pkey" PRIMARY KEY ("id")
+);
+
+CREATE INDEX "PlaybackEvent_userId_type_createdAt_idx" ON "PlaybackEvent"("userId", "type", "createdAt");
+
+ALTER TABLE "PlaybackEvent"
+    ADD CONSTRAINT "PlaybackEvent_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
 COMMIT;

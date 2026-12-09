@@ -69,6 +69,10 @@ export default function AuthModal({ isOpen, onClose }: AuthModalProps) {
                                         </svg>
                                         Continue with Google
                                     </button>
+                                    <p className="text-[11px] leading-relaxed text-gray-400">
+                                        Signing in stores your email address. When you play a video, your IP address and
+                                        browser type are recorded to limit account sharing.
+                                    </p>
                                 </div>
                             </div>
                         </motion.div>

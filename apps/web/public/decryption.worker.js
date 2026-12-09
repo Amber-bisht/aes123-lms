@@ -1,88 +1,97 @@
 
 // Decryption worker.
-// 1. ECDH handshake with the API to receive the video's AES key (never sent in the clear).
+// 1. Handshake with the API. The video key arrives wrapped and is unwrapped inside the
+//    browser's crypto engine into a key that cannot be exported: its raw bytes are never
+//    on the wire and never visible to script, here or on the page.
 // 2. Fetches each encrypted HLS segment and decrypts it (AES-128-CBC) off the main thread.
+//
+// There is no abuse detection in here on purpose: anything a browser reports about itself
+// can be skipped. The API counts and limits key requests on the server instead.
 
-let config = null;       // { apiUrl, videoId, appToken } - sent once by the player
-let sessionPromise = null; // resolves to { key: CryptoKey, iv: Uint8Array }
+let config = null;         // { apiUrl, videoId, appToken } - sent once by the player
+let sessionPromise = null; // resolves to { key: CryptoKey, iv: Uint8Array | null }
 
-// Rapid Fetch Detection
-// 25 segments = ~4 minutes of video. Requesting that much in under 10s is not normal playback.
-const WINDOW_MS = 10000;
-const MAX_SEGMENTS_PER_WINDOW = 25;
-let windowStart = Date.now();
-let segmentCount = 0;
-let flaggedThisWindow = false;
+// ECDH shared secret -> HKDF -> AES-GCM wrapping key. Every step stays a non-extractable key.
+async function deriveWrappingKey(privateKey, serverPublicKey, salt, info) {
+    const hkdf = { name: "HKDF", hash: "SHA-256", salt, info };
+    const aesGcm = { name: "AES-GCM", length: 256 };
+    const ecdh = { name: "ECDH", public: serverPublicKey };
 
-// Perform ECDH Handshake with Backend
+    let secret;
+    try {
+        secret = await crypto.subtle.deriveKey(ecdh, privateKey, "HKDF", false, ["deriveKey"]);
+    } catch {
+        // Engines that cannot turn an ECDH exchange straight into an HKDF key
+        const bits = await crypto.subtle.deriveBits(ecdh, privateKey, 256);
+        secret = await crypto.subtle.importKey("raw", bits, "HKDF", false, ["deriveKey"]);
+    }
+
+    return crypto.subtle.deriveKey(hkdf, secret, aesGcm, false, ["unwrapKey"]);
+}
+
 async function performHandshake() {
-    // 1. Generate Client-side EC Key Pair (P-256)
+    // 1. One-time key pair for this player session. The private half cannot be exported.
     const keyPair = await crypto.subtle.generateKey(
         { name: "ECDH", namedCurve: "P-256" },
-        true, // extractable
+        false,
         ["deriveKey", "deriveBits"]
     );
+    const publicKey = await crypto.subtle.exportKey("raw", keyPair.publicKey);
 
-    const exportedPublicKey = await crypto.subtle.exportKey("raw", keyPair.publicKey);
-
-    // 2. Send Public Key to Server for Handshake
+    // 2. Exchange public keys with the API
     const response = await fetch(`${config.apiUrl}/videos/${config.videoId}/handshake`, {
         method: "POST",
         headers: {
             "Content-Type": "application/json",
             "Authorization": `Bearer ${config.appToken}`
         },
-        body: JSON.stringify({ clientPublicKey: bufToHex(exportedPublicKey) })
+        body: JSON.stringify({ clientPublicKey: bufToHex(publicKey) })
     });
 
-    if (!response.ok) throw new Error(`Handshake failed (${response.status})`);
+    if (!response.ok) {
+        // A refusal from the API is final for this session: the player should stop, not retry
+        const error = new Error(
+            response.status === 429
+                ? "Too many playback requests for this account. Try again later."
+                : `Handshake failed (${response.status})`
+        );
+        error.status = response.status;
+        throw error;
+    }
     const data = await response.json();
 
-    // 3. Complete ECDH and derive Shared Secret
-    const serverPubKey = await crypto.subtle.importKey(
+    const serverPublicKey = await crypto.subtle.importKey(
         "raw",
         hexToBytes(data.serverPublicKey),
         { name: "ECDH", namedCurve: "P-256" },
-        true,
+        false,
         []
     );
 
-    const sharedSecret = await crypto.subtle.deriveBits(
-        { name: "ECDH", public: serverPubKey },
+    // 3. Same derivation as the API: the wrapping key is bound to this exchange and this video
+    const wrappingKey = await deriveWrappingKey(
         keyPair.privateKey,
-        256
+        serverPublicKey,
+        hexToBytes(data.salt),
+        new TextEncoder().encode(`lms-video-key:${config.videoId}`)
     );
 
-    // 4. Decrypt the AES Package using the Shared Secret
-    const vaultKey = await crypto.subtle.importKey(
+    // 4. Unwrap the video key directly into a non-extractable AES key
+    const key = await crypto.subtle.unwrapKey(
         "raw",
-        await crypto.subtle.digest("SHA-256", sharedSecret),
-        { name: "AES-GCM" },
-        false,
-        ["decrypt"]
-    );
-
-    const decryptedPackage = await crypto.subtle.decrypt(
-        { name: "AES-GCM", iv: hexToBytes(data.vaultIv), tagLength: 128 },
-        vaultKey,
-        hexToBytes(data.encryptedPackage + data.authTag)
-    );
-
-    const packageData = JSON.parse(new TextDecoder().decode(decryptedPackage));
-
-    // 5. Keep the video key as a non-extractable CryptoKey for the rest of the session
-    const key = await crypto.subtle.importKey(
-        "raw",
-        hexToBytes(packageData.key),
+        hexToBytes(data.wrappedKey),
+        wrappingKey,
+        { name: "AES-GCM", iv: hexToBytes(data.wrapIv), tagLength: 128 },
         { name: "AES-CBC" },
         false,
         ["decrypt"]
     );
 
-    return { key, iv: hexToBytes(packageData.iv) };
+    // Older videos share one IV across segments; newer ones use each segment's sequence number
+    return { key, iv: data.iv ? hexToBytes(data.iv) : null };
 }
 
-// One handshake per session, shared by every segment request. A failed one can be retried.
+// One handshake per player session, shared by every segment request. A failed one can be retried.
 function getSession() {
     if (!sessionPromise) {
         sessionPromise = performHandshake().catch((error) => {
@@ -93,35 +102,14 @@ function getSession() {
     return sessionPromise;
 }
 
-// Heuristic DOWNLOAD Detection: flag the account once per window if segments are pulled too fast
-function trackSegmentRate(chunkUrl) {
-    const now = Date.now();
-    if (now - windowStart > WINDOW_MS) {
-        windowStart = now;
-        segmentCount = 0;
-        flaggedThisWindow = false;
-    }
+// HLS default when the playlist carries no IV: the segment's media sequence number, big-endian
+function segmentIv(session, sequenceNumber) {
+    if (session.iv) return session.iv;
+    if (!Number.isInteger(sequenceNumber)) throw new Error("Segment sequence number missing");
 
-    segmentCount++;
-    if (segmentCount <= MAX_SEGMENTS_PER_WINDOW || flaggedThisWindow) return;
-    flaggedThisWindow = true;
-
-    fetch(`${config.apiUrl}/security/flag`, {
-        method: "POST",
-        headers: {
-            "Content-Type": "application/json",
-            "Authorization": `Bearer ${config.appToken}`
-        },
-        body: JSON.stringify({
-            type: "RAPID_DOWNLOAD",
-            severity: "HIGH",
-            metadata: {
-                videoId: config.videoId,
-                videoUrl: chunkUrl.split('?')[0],
-                rate: `${segmentCount} segments in the last 10s`
-            }
-        })
-    }).catch(() => { }); // Fire and forget
+    const iv = new Uint8Array(16);
+    new DataView(iv.buffer).setUint32(12, sequenceNumber);
+    return iv;
 }
 
 self.addEventListener('message', async (e) => {
@@ -135,11 +123,9 @@ self.addEventListener('message', async (e) => {
 
     // Handle Decryption Request
     if (type === 'DECRYPT_SEGMENT') {
-        const { chunkUrl, id } = payload;
+        const { chunkUrl, id, sn } = payload;
 
         try {
-            trackSegmentRate(chunkUrl);
-
             const session = await getSession();
 
             // 1. Fetch Encrypted Chunk (Authenticated via CloudFront policy in URL)
@@ -149,7 +135,7 @@ self.addEventListener('message', async (e) => {
 
             // 2. Decrypt the Segment
             const decryptedBuffer = await crypto.subtle.decrypt(
-                { name: "AES-CBC", iv: session.iv },
+                { name: "AES-CBC", iv: segmentIv(session, sn) },
                 session.key,
                 encryptedBuffer
             );
@@ -159,7 +145,7 @@ self.addEventListener('message', async (e) => {
 
         } catch (error) {
             console.error("Worker Decryption Error:", error);
-            self.postMessage({ id, error: error.message });
+            self.postMessage({ id, error: error.message, status: error.status });
         }
     }
 });

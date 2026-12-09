@@ -42,12 +42,20 @@ export const extractKey = (stored: string): string => {
     return key;
 };
 
+interface SignOptions {
+    /** Seconds until the URL stops working (default: 1 hour). */
+    expiresIn?: number;
+    /** Sign for every file next to this one (an HLS playlist and its segments), not just this file. */
+    folder?: boolean;
+    /** Only honour the URL when the request comes from this IPv4 address. */
+    ip?: string;
+}
+
 /**
  * Generates a signed URL for a CloudFront asset.
- * @param s3Key The key of the asset in S3 (e.g., 'videos/lesson1.mp4')
- * @param expiresIn Time in seconds until the URL expires (default: 3600s / 1 hour)
+ * @param s3Key The key of the asset in S3 (e.g., 'videos/<id>/hls/master.m3u8')
  */
-export const getSignedVideoUrl = (s3Key: string, expiresIn: number = 3600) => {
+export const getSignedVideoUrl = (s3Key: string, { expiresIn = 3600, folder = false, ip }: SignOptions = {}) => {
     if (!CLOUDFRONT_URL || !KEY_PAIR_ID || !PRIVATE_KEY) {
         console.warn("CloudFront signing credentials missing:", {
             hasUrl: !!CLOUDFRONT_URL,
@@ -69,17 +77,17 @@ export const getSignedVideoUrl = (s3Key: string, expiresIn: number = 3600) => {
     const cleanedKey = `-----BEGIN RSA PRIVATE KEY-----\n${base64Content}\n-----END RSA PRIVATE KEY-----`;
 
     try {
-        // If it's an HLS Playlist, automatically grant permissions to the ENTIRE VIDEO DIRECTORY
-        if (s3Key.endsWith('.m3u8')) {
-            const wildcardResource = url.replace(/[^/]+$/, '*');
+        // A custom policy is needed to cover a whole folder or to pin the URL to an address
+        if (folder || ip) {
             const policy = JSON.stringify({
                 Statement: [
                     {
-                        Resource: wildcardResource,
+                        Resource: folder ? url.replace(/[^/]+$/, '*') : url,
                         Condition: {
                             DateLessThan: {
                                 "AWS:EpochTime": Math.floor(Date.now() / 1000) + expiresIn
-                            }
+                            },
+                            ...(ip && { IpAddress: { "AWS:SourceIp": `${ip}/32` } })
                         }
                     }
                 ]
@@ -93,7 +101,7 @@ export const getSignedVideoUrl = (s3Key: string, expiresIn: number = 3600) => {
             });
         }
 
-        // Standard Canned Policy for static files (images, mp4)
+        // Standard Canned Policy for a single file (thumbnails)
         return getSignedUrl({
             url,
             keyPairId: KEY_PAIR_ID,
@@ -108,6 +116,6 @@ export const getSignedVideoUrl = (s3Key: string, expiresIn: number = 3600) => {
 
 const ONE_WEEK = 7 * 24 * 60 * 60;
 
-/** Signed URL for a stored thumbnail (key or URL), or null when there is none. */
+/** Signed URL for a stored thumbnail (key or URL), or null when there is none. Covers that one file only. */
 export const signThumbnail = (stored: string | null): string | null =>
-    stored ? getSignedVideoUrl(extractKey(stored), ONE_WEEK) : null;
+    stored ? getSignedVideoUrl(extractKey(stored), { expiresIn: ONE_WEEK }) : null;

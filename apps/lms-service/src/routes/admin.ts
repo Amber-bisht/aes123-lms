@@ -8,6 +8,7 @@ import { prisma } from '../db';
 import { authenticateJWT, requireAdmin } from '../middleware/auth';
 import { generateUploadUrl, uploadToS3 } from '../services/s3';
 import { extractKey, signThumbnail } from '../services/cloudfront';
+import { QUALITIES, getTranscodeJob, startTranscode } from '../services/mediaconvert';
 
 const router = Router();
 
@@ -17,7 +18,7 @@ const upload = multer({
     fileFilter: (_req, file, cb) => cb(null, file.mimetype.startsWith('image/'))
 });
 
-// Everything here is admin only (the Lambda authenticates with ADMIN_SERVICE_TOKEN)
+// Everything here is admin only
 router.use(authenticateJWT);
 router.use(requireAdmin);
 
@@ -30,37 +31,100 @@ const videoFields = {
     qualities: true,
     status: true,
     published: true,
+    jobId: true,
+    processingError: true,
     createdAt: true,
     updatedAt: true
 } satisfies Prisma.VideoSelect;
 
 type AdminVideo = Prisma.VideoGetPayload<{ select: typeof videoFields }>;
 
-const present = (video: AdminVideo) => ({
+// `progress` is MediaConvert's estimate (0-100) while a job is running
+const present = (video: AdminVideo, progress?: number) => ({
     ...video,
-    thumbnailUrl: signThumbnail(video.thumbnailUrl)
+    thumbnailUrl: signThumbnail(video.thumbnailUrl),
+    progress: progress ?? null
 });
 
 const isNotFound = (error: unknown) =>
     error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025';
 
+// Hands a raw upload to MediaConvert and records the new job, key and IV on the video
+const submitTranscode = async (id: string, sourceKey: string, options?: { audio?: boolean }) => {
+    const job = await startTranscode(id, sourceKey, options);
+
+    return prisma.video.update({
+        where: { id },
+        data: {
+            status: 'PROCESSING',
+            jobId: job.jobId,
+            processingError: null,
+            videoUrl: job.playlistKey,
+            encryptionKey: job.encryptionKey,
+            iv: job.iv,
+            qualities: QUALITIES
+        },
+        select: videoFields
+    });
+};
+
+// MediaConvert reports a source without an audio track as error 1021 ("missing audio")
+const failedForMissingAudio = (job: { errorCode?: number; error?: string }) =>
+    job.errorCode === 1021 || /audio/i.test(job.error ?? '');
+
+// MediaConvert does not call this API back. Finished and failed jobs are picked up here,
+// every time an admin lists the videos (the admin page re-lists while anything is processing).
+const refreshProcessingVideos = async () => {
+    const running = await prisma.video.findMany({
+        where: { status: 'PROCESSING', jobId: { not: null } },
+        select: { id: true, jobId: true, sourceKey: true }
+    });
+    const progress = new Map<string, number>();
+
+    await Promise.all(running.map(async ({ id, jobId, sourceKey }) => {
+        try {
+            const job = await getTranscodeJob(jobId!);
+
+            if (job.status === 'COMPLETE') {
+                await prisma.video.update({ where: { id }, data: { status: 'READY', processingError: null } });
+            } else if (job.status === 'ERROR' && job.withAudio && sourceKey && failedForMissingAudio(job)) {
+                // A silent source (a screen recording, say): run it once more as video only
+                await submitTranscode(id, sourceKey, { audio: false });
+            } else if (job.status === 'ERROR' || job.status === 'CANCELED') {
+                await prisma.video.update({
+                    where: { id },
+                    data: { status: 'FAILED', processingError: job.error || `MediaConvert job ${job.status.toLowerCase()}` }
+                });
+            } else if (typeof job.percent === 'number') {
+                progress.set(id, job.percent);
+            }
+        } catch (error) {
+            // Leave it as PROCESSING and try again on the next listing
+            console.error(`Job status check failed for video ${id}:`, error);
+        }
+    }));
+
+    return progress;
+};
+
 // GET /api/admin/videos - every video, including ones still processing or unpublished
 router.get('/videos', async (_req: Request, res: Response) => {
     try {
+        const progress = await refreshProcessingVideos();
         const videos = await prisma.video.findMany({
             select: videoFields,
             orderBy: { createdAt: 'desc' }
         });
-        res.json(videos.map(present));
+        res.json(videos.map(video => present(video, progress.get(video.id))));
     } catch (error) {
         console.error('Fetch Videos Error:', error);
         res.status(500).json({ error: 'Failed to fetch videos' });
     }
 });
 
-// POST /api/admin/videos/upload-url - start an upload.
+// POST /api/admin/videos/upload-url - step 1 of an upload.
 // Creates the video as PROCESSING and returns a presigned S3 URL for the raw file.
-// The S3 upload triggers the Lambda, which calls /videos/complete when it is done.
+// When the browser has finished the upload it calls /videos/:id/process.
 router.post('/videos/upload-url', async (req: Request, res: Response) => {
     const { filename, contentType, title } = req.body ?? {};
 
@@ -73,15 +137,14 @@ router.post('/videos/upload-url', async (req: Request, res: Response) => {
 
     const id = uuidv4();
     const ext = /\.([A-Za-z0-9]+)$/.exec(filename)?.[1].toLowerCase() || 'mp4';
-    // The Lambda reads the video id back out of this key, and its S3 trigger watches this prefix
-    const key = `lecture-videos/${id}.${ext}`;
+    const key = `uploads/${id}.${ext}`;
     const cleanTitle =
         (typeof title === 'string' && title.trim()) || filename.replace(/\.[^.]+$/, '').trim() || 'Untitled video';
 
     try {
         const url = await generateUploadUrl(key, contentType, process.env.S3_BUCKET_RAW);
         const video = await prisma.video.create({
-            data: { id, title: cleanTitle },
+            data: { id, title: cleanTitle, sourceKey: key },
             select: videoFields
         });
         res.json({ url, key, video: present(video) });
@@ -91,43 +154,44 @@ router.post('/videos/upload-url', async (req: Request, res: Response) => {
     }
 });
 
-// POST /api/admin/videos/complete - Lambda callback once a video is transcoded and encrypted
-export const completeVideo = async (req: Request, res: Response) => {
-    const { videoId, name, videoUrl, encryptionKey, iv, qualities } = req.body ?? {};
-
-    if (typeof videoUrl !== 'string' || typeof encryptionKey !== 'string' || typeof iv !== 'string') {
-        return res.status(400).json({ error: 'videoUrl, encryptionKey and iv are required' });
-    }
-
-    const id = typeof videoId === 'string' && videoId ? videoId : uuidv4();
-    const processed = {
-        videoUrl,
-        encryptionKey,
-        iv,
-        qualities: Array.isArray(qualities) ? qualities.map(String) : [],
-        status: 'READY' as const
-    };
+// POST /api/admin/videos/:id/process - step 2 of an upload: hand the raw file to MediaConvert.
+// Also used to retry a video whose job failed.
+router.post('/videos/:id/process', async (req: Request, res: Response) => {
+    const id = String(req.params.id);
 
     try {
-        // The row normally exists already (created by /videos/upload-url) and keeps its title.
-        // A file dropped into the bucket by hand gets a new, unpublished row instead.
-        const video = await prisma.video.upsert({
-            where: { id },
-            update: processed,
-            create: {
-                id,
-                title: (typeof name === 'string' && name.trim()) || 'Untitled video',
-                ...processed
-            },
-            select: videoFields
-        });
-        res.json(present(video));
+        const video = await prisma.video.findUnique({ where: { id } });
+        if (!video) return res.status(404).json({ error: 'Video not found' });
+        if (video.status === 'READY') return res.status(409).json({ error: 'Video is already processed' });
+        if (!video.sourceKey) return res.status(409).json({ error: 'No uploaded file for this video' });
+
+        // Already handed over (for example a double click): report the job that is running
+        if (video.status === 'PROCESSING' && video.jobId) {
+            const current = await prisma.video.findUniqueOrThrow({ where: { id }, select: videoFields });
+            return res.json(present(current));
+        }
+
+        try {
+            res.json(present(await submitTranscode(id, video.sourceKey)));
+        } catch (error: any) {
+            // MediaConvert refused the job (permissions, missing role, bad input path...)
+            console.error('Start Transcode Error:', error);
+            const failed = await prisma.video.update({
+                where: { id },
+                data: {
+                    status: 'FAILED',
+                    jobId: null,
+                    processingError: `Could not start MediaConvert job: ${error?.message || 'unknown error'}`
+                },
+                select: videoFields
+            });
+            res.status(502).json({ error: failed.processingError, video: present(failed) });
+        }
     } catch (error) {
-        console.error('Video Complete Error:', error);
-        res.status(500).json({ error: 'Failed to record processed video' });
+        console.error('Process Video Error:', error);
+        res.status(500).json({ error: 'Failed to start processing' });
     }
-};
-router.post('/videos/complete', completeVideo);
+});
 
 // PATCH /api/admin/videos/:id - edit title, description, thumbnail or published state
 router.patch('/videos/:id', async (req: Request, res: Response) => {

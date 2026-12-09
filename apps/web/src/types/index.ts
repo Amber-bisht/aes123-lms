@@ -11,8 +11,11 @@ export interface Video {
 
 // What the admin endpoints return
 export interface AdminVideo extends Video {
-    status: "PROCESSING" | "READY";
+    status: "PROCESSING" | "READY" | "FAILED";
     published: boolean;
+    jobId: string | null; // MediaConvert job, once the upload has been handed over
+    processingError: string | null; // why the job failed
+    progress: number | null; // MediaConvert's estimate (0-100) while the job runs
     updatedAt: string;
 }
 

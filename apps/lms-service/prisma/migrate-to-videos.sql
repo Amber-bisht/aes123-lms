@@ -17,7 +17,7 @@
 
 BEGIN;
 
-CREATE TYPE "VideoStatus" AS ENUM ('PROCESSING', 'READY');
+CREATE TYPE "VideoStatus" AS ENUM ('PROCESSING', 'READY', 'FAILED');
 
 -- 1. VideoAsset becomes Video
 ALTER TABLE "VideoAsset" RENAME TO "Video";
@@ -27,6 +27,9 @@ ALTER TABLE "Video"
     ADD COLUMN "title"         TEXT,
     ADD COLUMN "description"   TEXT,
     ADD COLUMN "thumbnail_url" TEXT,
+    ADD COLUMN "source_key"    TEXT,
+    ADD COLUMN "job_id"        TEXT,
+    ADD COLUMN "processing_error" TEXT,
     ADD COLUMN "status"        "VideoStatus" NOT NULL DEFAULT 'PROCESSING',
     ADD COLUMN "published"     BOOLEAN NOT NULL DEFAULT false,
     ADD COLUMN "updatedAt"     TIMESTAMP(3);
@@ -46,7 +49,7 @@ FROM "Lecture" l
 JOIN "Course" c ON c."id" = l."course_id"
 WHERE l."video_asset_id" = v."id";
 
--- Every asset that already exists has been through the Lambda, so it is READY.
+-- Every asset that already exists has already been transcoded, so it is READY.
 -- Assets never attached to a lecture keep their upload name and stay unpublished.
 UPDATE "Video"
 SET "status"    = 'READY',

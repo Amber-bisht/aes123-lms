@@ -1,13 +1,13 @@
 # AES-128 LMS: Encrypted Video Streaming Demo
 
 [![Next.js](https://img.shields.io/badge/Next.js-16-black?style=for-the-badge&logo=next.js)](https://nextjs.org/)
-[![AWS](https://img.shields.io/badge/AWS-Lambda%20%7C%20S3%20%7C%20CloudFront-orange?style=for-the-badge&logo=amazon-aws)](https://aws.amazon.com/)
+[![AWS](https://img.shields.io/badge/AWS-MediaConvert%20%7C%20S3%20%7C%20CloudFront-orange?style=for-the-badge&logo=amazon-aws)](https://aws.amazon.com/)
 [![Docker](https://img.shields.io/badge/Docker-Compose-blue?style=for-the-badge&logo=docker)](https://www.docker.com/)
 [![Prisma](https://img.shields.io/badge/Prisma-ORM-2D3748?style=for-the-badge&logo=prisma)](https://www.prisma.io/)
 
-A small learning-platform demo built around one idea: **video that is hard to download**. An admin uploads an MP4, a Lambda turns it into **AES-128 encrypted HLS**, and signed-in users play it through **signed CloudFront URLs** with the key delivered over a **per-session ECDH handshake**.
+A small learning-platform demo built around one idea: **video that is hard to download**. An admin uploads an MP4, **AWS Elemental MediaConvert** turns it into **AES-128 encrypted HLS**, and signed-in users play it through **signed CloudFront URLs** with the key delivered over a **per-session ECDH handshake**.
 
-It is a portfolio project, so it is deliberately small: one public page, one admin page, one API service, one Lambda.
+It is a portfolio project, so it is deliberately small: one public page, one admin page and one API service. Transcoding is a managed AWS service, so there is no worker to deploy.
 
 ---
 
@@ -26,24 +26,28 @@ graph TD
         Worker -->|7. rapid-download flag| API
     end
 
-    Admin((Admin)) -->|upload MP4 via presigned URL| S3_RAW[S3 raw bucket]
-    S3_RAW -->|S3 event| Lambda[Lambda video processor - FFmpeg]
-    Lambda -->|transcode + encrypt| S3_PUB
-    Lambda -->|key, IV, playlist URL| API
+    Admin((Admin)) -->|a. upload MP4 via presigned URL| S3_RAW[S3 raw bucket]
+    Admin -->|b. start processing| API
+    API -->|c. CreateJob with a fresh key + IV| MC[AWS Elemental MediaConvert]
+    S3_RAW -->|source file| MC
+    MC -->|1080p + 480p encrypted HLS| S3_PUB
+    API -->|d. GetJob until it finishes| MC
     API --> DB[(PostgreSQL)]
 ```
 
 | Part | Path | What it does |
 |---|---|---|
 | Web | `apps/web` | Next.js 16. `/` lists the videos and plays them in an overlay. `/admin` uploads and manages videos and shows users. |
-| API | `apps/lms-service` | Express + Prisma. Auth, video catalogue, playback handshake, admin routes. |
-| Video processor | `apps/video-processor` | AWS Lambda with an FFmpeg layer. Transcodes to 1080p + 480p HLS and encrypts every segment. |
+| API | `apps/lms-service` | Express + Prisma. Auth, video catalogue, playback handshake, admin routes, and submitting and tracking transcode jobs. |
+| Transcoding | AWS Elemental MediaConvert | No code of its own. Each job produces two H.264 + AAC renditions, 1080p and 480p, as HLS with 10 second segments, every segment AES-128 encrypted. |
+
+MediaConvert replaced an FFmpeg Lambda: Lambda stops after 15 minutes, which long videos exceed. MediaConvert jobs are not bound by it.
 
 ---
 
 ## 🔐 How playback is protected
 
-1. **Encrypted segments.** Each video gets its own random AES-128 key and IV. Every `.ts` segment in S3 is encrypted with it.
+1. **Encrypted segments.** The API generates a random AES-128 key and IV for each video and hands them to MediaConvert as a static key. Every `.ts` segment in S3 is encrypted with it.
 2. **Signed URLs.** The playlist and segments are only reachable through CloudFront URLs signed for one hour. The public catalogue never contains a video URL.
 3. **ECDH handshake.** The browser generates a P-256 key pair, the API answers with its own, and both derive the same secret. The API sends the video's AES key encrypted with that secret (AES-256-GCM), so the key never crosses the network in the clear.
 4. **Decryption in a Web Worker.** Segments are fetched and decrypted off the main thread, and the key is held as a non-extractable `CryptoKey`.
@@ -65,15 +69,17 @@ All routes are served by `apps/lms-service` under `/api`.
 | GET | `/api/videos/:id/play` | Signed in | Signed CloudFront playlist URL, valid for one hour. |
 | POST | `/api/videos/:id/handshake` | Signed in | ECDH exchange. Returns the AES key encrypted for this session and logs IP/device. |
 | POST | `/api/security/flag` | Signed in | The player reports rapid segment downloading. |
-| GET | `/api/admin/videos` | Admin | Every video, including processing and unpublished ones. |
+| GET | `/api/admin/videos` | Admin | Every video, including processing, failed and unpublished ones. Also checks running MediaConvert jobs and moves them to `READY` or `FAILED`. |
 | POST | `/api/admin/videos/upload-url` | Admin | Creates the video as `PROCESSING` and returns a presigned S3 upload URL. |
+| POST | `/api/admin/videos/:id/process` | Admin | Called when the upload has finished: submits the MediaConvert job. Also retries a failed video. |
 | PATCH | `/api/admin/videos/:id` | Admin | Edit title, description, thumbnail, published. |
 | DELETE | `/api/admin/videos/:id` | Admin | Delete a video (database row only; the S3 files stay). |
 | POST | `/api/admin/upload-image` | Admin | Thumbnail upload, resized and converted to WebP. |
-| POST | `/api/admin/videos/complete` | Lambda | Callback after transcoding. Stores key, IV and playlist, marks the video `READY`. |
 | GET | `/api/admin/users` | Admin | Paginated users with security flags and access history. |
 
-Admins are the Google accounts listed in `ADMIN_EMAILS`. The Lambda authenticates with `ADMIN_SERVICE_TOKEN`.
+Admins are the Google accounts listed in `ADMIN_EMAILS`.
+
+MediaConvert never calls the API. The admin page re-lists the videos every 10 seconds while a job is running, and each listing asks MediaConvert for the job status, so no webhook, queue or public callback is needed.
 
 ---
 
@@ -81,7 +87,7 @@ Admins are the Google accounts listed in `ADMIN_EMAILS`. The Lambda authenticate
 
 - **Frontend**: Next.js 16, TypeScript, Tailwind CSS, hls.js, Web Workers, NextAuth (Google).
 - **Backend**: Node.js, Express 5, Prisma, PostgreSQL (Neon).
-- **AWS**: Lambda + FFmpeg layer (transcode and encrypt), S3 (raw and processed buckets), CloudFront (signed delivery).
+- **AWS**: Elemental MediaConvert (transcode and encrypt), S3 (raw and processed buckets), CloudFront (signed delivery).
 - **Deploy**: Docker Compose on a VPS, GitHub Actions, GHCR.
 
 ---
@@ -107,13 +113,50 @@ Earlier versions had courses, lectures and payments. `apps/lms-service/prisma/mi
 cd apps/lms-service && npx prisma db execute --file prisma/migrate-to-videos.sql --schema prisma/schema.prisma
 ```
 
-### Deploying the Lambda
+### AWS setup for transcoding
 
-`apps/video-processor/dist.zip` is the bundle to upload. To rebuild it, bundle the handler and zip it so that `index.js` sits at the root of the archive:
+MediaConvert needs two things in IAM, both one-off.
 
-```bash
-cd apps/video-processor && npm run build && (cd dist && zip -X ../dist.zip index.js)
-```
+1. **A role MediaConvert can assume.** Trusted service `mediaconvert.amazonaws.com`, with read access to the raw bucket and write access to the public bucket. Put its ARN in `MEDIACONVERT_ROLE_ARN`.
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       { "Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::RAW_BUCKET/*" },
+       { "Effect": "Allow", "Action": "s3:PutObject", "Resource": "arn:aws:s3:::PUBLIC_BUCKET/*" }
+     ]
+   }
+   ```
+
+   The `MediaConvert_Default_Role` that the MediaConvert console offers to create also works; it has full S3 access.
+
+2. **Permissions for the API's own IAM user** (the keys in `AWS_ACCESS_KEY_ID`), on top of its S3 permissions:
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       { "Effect": "Allow", "Action": ["mediaconvert:CreateJob", "mediaconvert:GetJob"], "Resource": "*" },
+       {
+         "Effect": "Allow",
+         "Action": "iam:PassRole",
+         "Resource": "arn:aws:iam::ACCOUNT_ID:role/ROLE_NAME",
+         "Condition": { "StringEquals": { "iam:PassedToService": "mediaconvert.amazonaws.com" } }
+       }
+     ]
+   }
+   ```
+
+Jobs run in `AWS_REGION`, which should be the region the buckets are in. Raw uploads go to `uploads/` in the raw bucket and the output to `videos/<id>/hls/` in the public bucket.
+
+A source with no audio track fails its first job with MediaConvert's "missing audio" error; the API then resubmits it once as video only.
+
+If you are coming from the Lambda version, delete the old video-processor Lambda and its S3 trigger. Its paths do not collide with the new ones, but it would still run on uploads.
+
+### What a job costs
+
+MediaConvert bills per minute of output, and has no free tier. Each video produces two outputs, and 1080p counts double, so one minute of video is 3 billed minutes. Content encryption is listed as a Professional-tier feature, at $0.012 per billed minute in us-east-1 and ap-south-1 ($0.0136 in eu-west-1). That is about $0.036 per minute of video, or roughly $2.20 for a one-hour upload, paid once per transcode. These are list prices as of December 2026; check the [pricing page](https://aws.amazon.com/mediaconvert/pricing/) for current figures.
 
 ---
 

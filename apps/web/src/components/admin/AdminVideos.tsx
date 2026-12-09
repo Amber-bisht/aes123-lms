@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertCircle, CheckCircle2, Eye, ImageIcon, Loader2, Pencil, Trash2, Upload, Video as VideoIcon } from "lucide-react";
+import { AlertCircle, CheckCircle2, Eye, ImageIcon, Loader2, Pencil, RotateCw, Trash2, Upload, Video as VideoIcon } from "lucide-react";
 import PlayerModal from "@/components/PlayerModal";
 import { api } from "@/lib/api";
 import { AdminVideo } from "@/types";
@@ -47,6 +47,8 @@ export default function AdminVideos({ appToken, userEmail }: { appToken: string;
     const [file, setFile] = useState<File | null>(null);
     const [title, setTitle] = useState("");
     const [upload, setUpload] = useState<UploadState>({ phase: "idle" });
+    // The video this tab is currently sending to S3
+    const [uploadingId, setUploadingId] = useState<string | null>(null);
 
     // Bumping this reloads the list
     const [reloadCount, setReloadCount] = useState(0);
@@ -69,8 +71,9 @@ export default function AdminVideos({ appToken, userEmail }: { appToken: string;
         };
     }, [appToken, reloadCount]);
 
-    // While the Lambda is still transcoding something, check back every 10 seconds
-    const isProcessing = videos?.some((video) => video.status === "PROCESSING") ?? false;
+    // While MediaConvert is transcoding something, re-list every 10 seconds. Each listing makes the
+    // API check the running jobs, which is how a video moves from Processing to Ready (or Failed).
+    const isProcessing = videos?.some((video) => video.status === "PROCESSING" && video.jobId) ?? false;
     useEffect(() => {
         if (!isProcessing) return;
         const timer = setInterval(() => setReloadCount((count) => count + 1), 10000);
@@ -87,31 +90,54 @@ export default function AdminVideos({ appToken, userEmail }: { appToken: string;
         const contentType = file.type || "video/mp4";
         setUpload({ phase: "uploading", progress: 0 });
 
-        let createdId: string | null = null;
+        let created: AdminVideo | null = null;
         try {
             // 1. The API creates the video (status PROCESSING) and signs an S3 upload URL
             const { url, video } = await api<{ url: string; video: AdminVideo }>("/admin/videos/upload-url", appToken, {
                 method: "POST",
                 body: JSON.stringify({ filename: file.name, contentType, title }),
             });
-            createdId = video.id;
+            created = video;
             setVideos((current) => [video, ...(current ?? [])]);
+            setUploadingId(video.id);
 
-            // 2. The browser uploads the file directly to S3. The Lambda picks it up from there.
+            // 2. The browser uploads the file directly to S3
             await putToS3(url, file, contentType, (progress) => setUpload({ phase: "uploading", progress }));
-
-            setUpload({ phase: "done" });
-            setFile(null);
-            setTitle("");
         } catch (err) {
-            // Nothing reached S3, so the placeholder row would stay "Processing" forever: remove it
-            if (createdId) {
-                const id = createdId;
+            // Nothing usable reached S3, so remove the placeholder row
+            if (created) {
+                const id = created.id;
                 api(`/admin/videos/${id}`, appToken, { method: "DELETE" })
                     .then(() => removeVideo(id))
                     .catch(() => {});
             }
+            setUploadingId(null);
             setUpload({ phase: "error", message: errorMessage(err) });
+            return;
+        }
+
+        try {
+            // 3. The API hands the uploaded file to MediaConvert
+            replaceVideo(await api<AdminVideo>(`/admin/videos/${created.id}/process`, appToken, { method: "POST" }));
+            setUpload({ phase: "done" });
+            setFile(null);
+            setTitle("");
+        } catch (err) {
+            // The file is in S3 but the job did not start. The row is now Failed, with the reason and a Retry button.
+            setUpload({ phase: "error", message: errorMessage(err) });
+            setReloadCount((count) => count + 1);
+        } finally {
+            setUploadingId(null);
+        }
+    };
+
+    const retryProcessing = async (video: AdminVideo) => {
+        try {
+            replaceVideo(await api<AdminVideo>(`/admin/videos/${video.id}/process`, appToken, { method: "POST" }));
+            setListError(null);
+        } catch (err) {
+            setListError(errorMessage(err));
+            setReloadCount((count) => count + 1);
         }
     };
 
@@ -198,7 +224,7 @@ export default function AdminVideos({ appToken, userEmail }: { appToken: string;
                 {upload.phase === "done" && (
                     <p className="mt-5 flex items-center gap-2 text-xs font-medium text-emerald-700">
                         <CheckCircle2 className="w-4 h-4" />
-                        Uploaded. It shows as Processing below until transcoding finishes, usually a few minutes.
+                        Uploaded. MediaConvert is transcoding it now; the row below shows its progress.
                     </p>
                 )}
                 {upload.phase === "error" && (
@@ -234,17 +260,8 @@ export default function AdminVideos({ appToken, userEmail }: { appToken: string;
                             <div className="flex-1 min-w-0">
                                 <p className="text-sm font-bold uppercase tracking-tight text-gray-900 truncate">{video.title}</p>
                                 <div className="mt-2 flex flex-wrap items-center gap-2">
-                                    {video.status === "PROCESSING" ? (
-                                        <span className="inline-flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-widest text-amber-700 bg-amber-50 border border-amber-100 px-2 py-1">
-                                            <Loader2 className="w-3 h-3 animate-spin" />
-                                            Processing
-                                        </span>
-                                    ) : (
-                                        <span className="text-[9px] font-bold uppercase tracking-widest text-emerald-700 bg-emerald-50 border border-emerald-100 px-2 py-1">
-                                            Ready
-                                        </span>
-                                    )}
-                                    {video.qualities.map((quality) => (
+                                    <StatusBadge video={video} uploadingHere={uploadingId === video.id} />
+                                    {video.status === "READY" && video.qualities.map((quality) => (
                                         <span key={quality} className="text-[9px] font-bold uppercase tracking-widest text-gray-400 border border-gray-100 px-2 py-1">
                                             {quality}
                                         </span>
@@ -253,6 +270,9 @@ export default function AdminVideos({ appToken, userEmail }: { appToken: string;
                                         {new Date(video.createdAt).toLocaleDateString()}
                                     </span>
                                 </div>
+                                {video.status === "FAILED" && video.processingError && (
+                                    <p className="mt-2 text-xs font-medium text-red-600 break-words">{video.processingError}</p>
+                                )}
                             </div>
 
                             <div className="flex items-center gap-2 shrink-0">
@@ -268,6 +288,11 @@ export default function AdminVideos({ appToken, userEmail }: { appToken: string;
                                 >
                                     {video.published ? "Published" : "Hidden"}
                                 </button>
+                                {canRetry(video, uploadingId) && (
+                                    <IconButton label="Retry processing" onClick={() => retryProcessing(video)}>
+                                        <RotateCw className="w-4 h-4" />
+                                    </IconButton>
+                                )}
                                 <IconButton
                                     label="Preview"
                                     disabled={video.status !== "READY"}
@@ -313,6 +338,39 @@ export default function AdminVideos({ appToken, userEmail }: { appToken: string;
                 />
             )}
         </section>
+    );
+}
+
+// A failed job can be retried. So can a video whose upload was never handed to MediaConvert
+// (the tab was closed or the request failed), as long as this tab is not still uploading it.
+const canRetry = (video: AdminVideo, uploadingId: string | null) =>
+    video.status === "FAILED" || (video.status === "PROCESSING" && !video.jobId && uploadingId !== video.id);
+
+const badgeClass = "inline-flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-widest border px-2 py-1";
+
+function StatusBadge({ video, uploadingHere }: { video: AdminVideo; uploadingHere: boolean }) {
+    if (video.status === "READY") {
+        return <span className={`${badgeClass} text-emerald-700 bg-emerald-50 border-emerald-100`}>Ready</span>;
+    }
+    if (video.status === "FAILED") {
+        return <span className={`${badgeClass} text-red-700 bg-red-50 border-red-100`}>Failed</span>;
+    }
+    // PROCESSING without a job: the file is not with MediaConvert yet
+    if (!video.jobId) {
+        return uploadingHere ? (
+            <span className={`${badgeClass} text-amber-700 bg-amber-50 border-amber-100`}>
+                <Loader2 className="w-3 h-3 animate-spin" />
+                Uploading
+            </span>
+        ) : (
+            <span className={`${badgeClass} text-gray-500 bg-gray-50 border-gray-200`}>Upload not finished</span>
+        );
+    }
+    return (
+        <span className={`${badgeClass} text-amber-700 bg-amber-50 border-amber-100`}>
+            <Loader2 className="w-3 h-3 animate-spin" />
+            Processing{video.progress != null ? ` ${video.progress}%` : ""}
+        </span>
     );
 }
 

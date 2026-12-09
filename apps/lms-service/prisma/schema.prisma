@@ -17,8 +17,9 @@ enum Role {
 }
 
 enum VideoStatus {
-  PROCESSING // uploaded to S3, Lambda has not reported back yet
+  PROCESSING // uploading, or MediaConvert is still transcoding
   READY      // transcoded, encrypted and playable
+  FAILED     // the MediaConvert job failed (see processingError); can be retried
 }
 
 model User {
@@ -64,8 +65,13 @@ model Video {
   description  String? @db.Text // Markdown
   thumbnailUrl String? @map("thumbnail_url") // S3 key, signed on read
 
-  // Filled in by the Lambda callback once transcoding finishes
-  videoUrl      String?  @map("video_url") // HLS master playlist
+  // The raw upload, and the MediaConvert job that transcodes it
+  sourceKey       String? @map("source_key") // S3 key in the raw bucket
+  jobId           String? @map("job_id") // MediaConvert job id
+  processingError String? @map("processing_error") @db.Text
+
+  // Set when the MediaConvert job is submitted
+  videoUrl      String?  @map("video_url") // HLS master playlist (S3 key)
   encryptionKey String?  @map("encryption_key") // Hex-encoded AES-128 key
   iv            String? // Hex-encoded initialization vector
   qualities     String[] @default([]) // e.g. ["1080p", "480p"]

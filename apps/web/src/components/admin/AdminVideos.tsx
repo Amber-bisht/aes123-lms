@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertCircle, CheckCircle2, Eye, ImageIcon, Loader2, Pencil, RotateCw, Trash2, Upload, Video as VideoIcon } from "lucide-react";
+import { AlertCircle, CheckCircle2, Eye, ImageIcon, Loader2, Pencil, RotateCw, Sparkles, Trash2, Upload, Video as VideoIcon } from "lucide-react";
 import PlayerModal from "@/components/PlayerModal";
 import { api } from "@/lib/api";
 import { AdminVideo } from "@/types";
@@ -71,9 +71,14 @@ export default function AdminVideos({ appToken, userEmail }: { appToken: string;
         };
     }, [appToken, reloadCount]);
 
-    // While MediaConvert is transcoding something, re-list every 10 seconds. Each listing makes the
-    // API check the running jobs, which is how a video moves from Processing to Ready (or Failed).
-    const isProcessing = videos?.some((video) => video.status === "PROCESSING" && video.jobId) ?? false;
+    // While MediaConvert is transcoding or AI indexing is running, re-list every 10 seconds.
+    const isProcessing =
+        videos?.some(
+            (video) =>
+                (video.status === "PROCESSING" && video.jobId) ||
+                video.aiStatus === "PENDING" ||
+                video.aiStatus === "PROCESSING"
+        ) ?? false;
     useEffect(() => {
         if (!isProcessing) return;
         const timer = setInterval(() => setReloadCount((count) => count + 1), 10000);
@@ -138,6 +143,16 @@ export default function AdminVideos({ appToken, userEmail }: { appToken: string;
         } catch (err) {
             setListError(errorMessage(err));
             setReloadCount((count) => count + 1);
+        }
+    };
+
+    const runAIIndexing = async (video: AdminVideo) => {
+        try {
+            await api(`/ai/admin/videos/${video.id}/process`, appToken, { method: "POST" });
+            replaceVideo({ ...video, aiStatus: "PENDING", aiError: null });
+            setListError(null);
+        } catch (err) {
+            setListError(errorMessage(err));
         }
     };
 
@@ -261,6 +276,7 @@ export default function AdminVideos({ appToken, userEmail }: { appToken: string;
                                 <p className="text-sm font-bold uppercase tracking-tight text-gray-900 truncate">{video.title}</p>
                                 <div className="mt-2 flex flex-wrap items-center gap-2">
                                     <StatusBadge video={video} uploadingHere={uploadingId === video.id} />
+                                    {video.status === "READY" && <AIStatusBadge status={video.aiStatus} />}
                                     {video.status === "READY" && video.qualities.map((quality) => (
                                         <span key={quality} className="text-[9px] font-bold uppercase tracking-widest text-gray-400 border border-gray-100 px-2 py-1">
                                             {quality}
@@ -272,6 +288,9 @@ export default function AdminVideos({ appToken, userEmail }: { appToken: string;
                                 </div>
                                 {video.status === "FAILED" && video.processingError && (
                                     <p className="mt-2 text-xs font-medium text-red-600 break-words">{video.processingError}</p>
+                                )}
+                                {video.aiStatus === "FAILED" && video.aiError && (
+                                    <p className="mt-2 text-xs font-medium text-red-600 break-words">AI: {video.aiError}</p>
                                 )}
                             </div>
 
@@ -293,6 +312,16 @@ export default function AdminVideos({ appToken, userEmail }: { appToken: string;
                                         <RotateCw className="w-4 h-4" />
                                     </IconButton>
                                 )}
+                                {video.status === "READY" &&
+                                    video.aiStatus !== "PENDING" &&
+                                    video.aiStatus !== "PROCESSING" && (
+                                        <IconButton
+                                            label={video.aiStatus === "READY" ? "Re-run AI indexing" : "Run AI indexing"}
+                                            onClick={() => runAIIndexing(video)}
+                                        >
+                                            <Sparkles className="w-4 h-4" />
+                                        </IconButton>
+                                    )}
                                 <IconButton
                                     label="Preview"
                                     disabled={video.status !== "READY"}
@@ -372,6 +401,24 @@ function StatusBadge({ video, uploadingHere }: { video: AdminVideo; uploadingHer
             Processing{video.progress != null ? ` ${video.progress}%` : ""}
         </span>
     );
+}
+
+function AIStatusBadge({ status }: { status: AdminVideo["aiStatus"] }) {
+    if (status === "READY") {
+        return <span className={`${badgeClass} text-emerald-700 bg-emerald-50 border-emerald-100`}>AI Ready</span>;
+    }
+    if (status === "FAILED") {
+        return <span className={`${badgeClass} text-red-700 bg-red-50 border-red-100`}>AI Failed</span>;
+    }
+    if (status === "PENDING" || status === "PROCESSING") {
+        return (
+            <span className={`${badgeClass} text-amber-700 bg-amber-50 border-amber-100`}>
+                <Loader2 className="w-3 h-3 animate-spin" />
+                {status === "PENDING" ? "AI Queued" : "AI Indexing"}
+            </span>
+        );
+    }
+    return <span className={`${badgeClass} text-gray-400 bg-gray-50 border-gray-200`}>AI Not Indexed</span>;
 }
 
 function Thumbnail({ url }: { url: string | null }) {

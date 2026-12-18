@@ -14,9 +14,22 @@ interface VideoPlayerProps {
     appToken: string;
     userEmail?: string;
     poster?: string;
+    initialTime?: number;
+    seekRequest?: { seconds: number; nonce: number } | null;
+    onTimeUpdate?: (seconds: number) => void;
 }
 
-export default function VideoPlayer({ src, signedQuery, videoId, appToken, userEmail, poster }: VideoPlayerProps) {
+export default function VideoPlayer({
+    src,
+    signedQuery,
+    videoId,
+    appToken,
+    userEmail,
+    poster,
+    initialTime = 0,
+    seekRequest,
+    onTimeUpdate
+}: VideoPlayerProps) {
     const videoRef = useRef<HTMLVideoElement>(null);
     const hlsRef = useRef<Hls | null>(null);
     const workerRef = useRef<Worker | null>(null);
@@ -193,6 +206,25 @@ export default function VideoPlayer({ src, signedQuery, videoId, appToken, userE
     const [showControls, setShowControls] = useState(true);
     const [isFullscreen, setIsFullscreen] = useState(false);
     const controlsTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+    const initialSeekAppliedRef = useRef(false);
+    const initialTimeRef = useRef(initialTime);
+    const onTimeUpdateRef = useRef(onTimeUpdate);
+    useEffect(() => {
+        onTimeUpdateRef.current = onTimeUpdate;
+    }, [onTimeUpdate]);
+    useEffect(() => {
+        initialTimeRef.current = initialTime;
+        initialSeekAppliedRef.current = false;
+    }, [videoId, initialTime]);
+
+    // Handle external seek requests from chapters, transcript lines, and AI citations
+    useEffect(() => {
+        if (!seekRequest || !videoRef.current) return;
+        const target = Math.max(0, seekRequest.seconds);
+        videoRef.current.currentTime = target;
+        setCurrentTime(target);
+        videoRef.current.play().catch(() => {});
+    }, [seekRequest]);
 
     // Auto-hide controls logic
     const handleMouseMove = () => {
@@ -207,8 +239,20 @@ export default function VideoPlayer({ src, signedQuery, videoId, appToken, userE
         const video = videoRef.current;
         if (!video) return;
 
-        const updateTime = () => setCurrentTime(video.currentTime);
-        const updateDuration = () => setDuration(video.duration);
+        const updateTime = () => {
+            setCurrentTime(video.currentTime);
+            onTimeUpdateRef.current?.(video.currentTime);
+        };
+        const updateDuration = () => {
+            setDuration(video.duration);
+            const target = initialTimeRef.current;
+            if (!initialSeekAppliedRef.current && target > 0 && Number.isFinite(video.duration)) {
+                initialSeekAppliedRef.current = true;
+                const clamped = Math.min(Math.max(0, target), Math.max(0, video.duration - 1));
+                video.currentTime = clamped;
+                setCurrentTime(clamped);
+            }
+        };
         const onPlay = () => setIsPlaying(true);
         const onPause = () => setIsPlaying(false);
 

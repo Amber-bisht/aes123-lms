@@ -9,8 +9,9 @@ const outfit = Outfit({ subsets: ["latin"], variable: "--font-outfit" });
 const lato = Lato({ subsets: ["latin"], weight: "700", variable: "--font-lato" });
 
 export const metadata: Metadata = {
-  title: "lms.amberbisht",
-  description: "Demo LMS: AES-128 encrypted HLS video with signed CloudFront URLs and an ECDH key handshake.",
+  title: "AES-128 LMS — AI-Powered Video Intelligence Platform",
+  description:
+    "Full-stack learning platform with AES-128 encrypted HLS streaming, MediaConvert, CloudFront signed URLs, ASR transcription, semantic vector search, and timestamp-grounded RAG Q&A.",
 };
 
 export default function RootLayout({

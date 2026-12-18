@@ -6,6 +6,7 @@ import { Loader2, X } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import VideoPlayer from "@/components/VideoPlayer";
+import VideoIntelligencePanel from "@/components/VideoIntelligencePanel";
 import { api, ApiError } from "@/lib/api";
 import { Video } from "@/types";
 
@@ -13,6 +14,8 @@ interface PlayerModalProps {
     video: Pick<Video, "id" | "title" | "description" | "thumbnailUrl">;
     appToken: string;
     userEmail?: string;
+    initialTime?: number;
+    onSwitchVideo?: (videoId: string, timeSec?: number) => void;
     onClose: () => void;
     /** The API rejected the app token (expired or revoked). */
     onAuthError: () => void;
@@ -23,10 +26,20 @@ interface PlayerModalProps {
  * Mount it with `key={video.id}` so switching videos starts from a clean state.
  * Only ever rendered in the browser, after a click or once the session is known.
  */
-export default function PlayerModal({ video, appToken, userEmail, onClose, onAuthError }: PlayerModalProps) {
+export default function PlayerModal({
+    video,
+    appToken,
+    userEmail,
+    initialTime = 0,
+    onSwitchVideo,
+    onClose,
+    onAuthError
+}: PlayerModalProps) {
     // The playlist URL stays the same for the whole session; only its signature is replaced
     const [playback, setPlayback] = useState<{ src: string; signedQuery: string } | null>(null);
     const [error, setError] = useState<string | null>(null);
+    const [currentTime, setCurrentTime] = useState(initialTime);
+    const [seekRequest, setSeekRequest] = useState<{ seconds: number; nonce: number } | null>(null);
 
     // Signed playlist URLs are short-lived. Ask for one to start, then renew it before it
     // runs out, for as long as the player is open.
@@ -118,6 +131,9 @@ export default function PlayerModal({ video, appToken, userEmail, onClose, onAut
                             appToken={appToken}
                             userEmail={userEmail}
                             poster={video.thumbnailUrl ?? undefined}
+                            initialTime={initialTime}
+                            seekRequest={seekRequest}
+                            onTimeUpdate={setCurrentTime}
                         />
                     ) : error ? (
                         <div className="absolute inset-0 flex items-center justify-center text-center p-8">
@@ -136,6 +152,15 @@ export default function PlayerModal({ video, appToken, userEmail, onClose, onAut
                         <ReactMarkdown remarkPlugins={[remarkGfm]}>{video.description}</ReactMarkdown>
                     </div>
                 )}
+
+                <VideoIntelligencePanel
+                    videoId={video.id}
+                    appToken={appToken}
+                    currentTime={currentTime}
+                    onSeek={(seconds) => setSeekRequest({ seconds, nonce: Date.now() })}
+                    onSwitchVideo={onSwitchVideo}
+                    onAuthError={onAuthError}
+                />
             </div>
         </div>,
         document.body

@@ -1,13 +1,11 @@
-# AES-128 LMS: Encrypted Video Streaming Demo
+# AES-128 LMS – AI-Powered Video Intelligence Platform
 
 [![Next.js](https://img.shields.io/badge/Next.js-16-black?style=for-the-badge&logo=next.js)](https://nextjs.org/)
 [![AWS](https://img.shields.io/badge/AWS-MediaConvert%20%7C%20S3%20%7C%20CloudFront-orange?style=for-the-badge&logo=amazon-aws)](https://aws.amazon.com/)
-[![Docker](https://img.shields.io/badge/Docker-Compose-blue?style=for-the-badge&logo=docker)](https://www.docker.com/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-pgvector-336791?style=for-the-badge&logo=postgresql)](https://www.postgresql.org/)
 [![Prisma](https://img.shields.io/badge/Prisma-ORM-2D3748?style=for-the-badge&logo=prisma)](https://www.prisma.io/)
 
-A small learning-platform demo built around one idea: **video that is hard to download**. An admin uploads an MP4, **AWS Elemental MediaConvert** turns it into **AES-128 encrypted HLS**, and signed-in users play it through **signed CloudFront URLs** with the key delivered over a **per-session ECDH handshake**.
-
-It is a portfolio project, so it is deliberately small: one public page, one admin page and one API service. Transcoding is a managed AWS service, so there is no worker to deploy.
+A full-stack learning and video intelligence platform built around two pillars: **video that is hard to download** and **AI-searchable video knowledge**. An admin uploads an MP4, **AWS Elemental MediaConvert** turns it into **AES-128 encrypted HLS** (480p & 1080p) delivered through **signed CloudFront URLs** and a **per-session ECDH key handshake**, while an internal **`apps/ai-service`** microservice asynchronously runs **Groq Whisper ASR**, **NVIDIA NIM** summaries & chapter segmentation, and **OpenAI `text-embedding-3-small` + `pgvector`** semantic search, RAG Q&A, and multi-step AI agent workflows.
 
 ---
 
@@ -36,9 +34,10 @@ graph TD
 
 | Part | Path | What it does |
 |---|---|---|
-| Web | `apps/web` | Next.js 16. `/` lists the videos and plays them in an overlay. `/admin` uploads and manages videos and shows users. |
-| API | `apps/lms-service` | Express + Prisma. Auth, video catalogue, playback handshake, admin routes, and submitting and tracking transcode jobs. |
-| Transcoding | AWS Elemental MediaConvert | No code of its own. Each job produces two H.264 + AAC renditions, 1080p and 480p, as HLS with 10 second segments, every segment AES-128 encrypted. |
+| Web | `apps/web` | Next.js 16. `/` lists videos with semantic search, an AI agent assistant, and a seekable player with Summary/Chapters/Transcript/Ask AI tabs. `/admin` manages uploads, AI indexing, and users. |
+| LMS API | `apps/lms-service` | Express + Prisma. Auth, video catalogue, playback handshake, admin routes, MediaConvert tracking, and internal proxy for `/api/ai/*`. |
+| AI Service | `apps/ai-service` | Internal Express + async DB worker. Extracts audio via `ffmpeg`, runs Groq `whisper-large-v3-turbo` ASR, NVIDIA NIM summary/chapters/RAG/agent, and OpenAI `text-embedding-3-small` + `pgvector` indexing. |
+| Transcoding | AWS Elemental MediaConvert | Produces two H.264 + AAC renditions, 1080p and 480p, as HLS with 10 second segments, every segment AES-128 encrypted. |
 
 MediaConvert replaced an FFmpeg Lambda: Lambda stops after 15 minutes, which long videos exceed. MediaConvert jobs are not bound by it.
 
@@ -82,6 +81,11 @@ All routes are served by `apps/lms-service` under `/api`.
 | DELETE | `/api/admin/videos/:id` | Admin | Delete a video (database row only; the S3 files stay). |
 | POST | `/api/admin/upload-image` | Admin | Thumbnail upload, resized and converted to WebP. |
 | GET | `/api/admin/users` | Admin | Paginated users with security flags, recent sessions and address/device history. |
+| GET | `/api/ai/videos/:id` | Signed in | Video summary, timestamped chapters, and ASR transcript segments (proxied to `ai-service`). |
+| GET | `/api/ai/search?q=...` | Public / Signed in | Semantic vector search (`pgvector`) across transcript chunks with timestamped hits. |
+| POST | `/api/ai/videos/:id/ask` | Signed in | Single-video RAG Q&A grounded in transcript chunks with timestamp citations. |
+| POST | `/api/ai/agent/ask` | Signed in | Multi-step tool-calling AI agent workflow across videos, chapters, and transcript windows. |
+| POST | `/api/ai/admin/videos/:id/process` | Admin | Manually enqueue or retry asynchronous AI transcription, chaptering, and embedding indexing. |
 
 Admins are the Google accounts listed in `ADMIN_EMAILS`.
 

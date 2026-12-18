@@ -22,6 +22,21 @@ enum VideoStatus {
   FAILED     // the MediaConvert job failed (see processingError); can be retried
 }
 
+enum AIStatus {
+  NONE       // not queued yet
+  PENDING    // waiting in AIJob queue
+  PROCESSING // ASR, summary, chapters, or embedding generation running
+  READY      // transcript, summary, chapters, and embeddings are ready
+  FAILED     // AI pipeline failed (see aiError); can be retried
+}
+
+enum AIJobStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
 enum PlaybackEventType {
   PLAY // a signed playlist URL was issued
   KEY  // the video key was handed out (once per player session)
@@ -98,6 +113,66 @@ model Video {
 
   status    VideoStatus @default(PROCESSING)
   published Boolean     @default(false)
+
+  // AI-Powered Video Intelligence state (populated asynchronously by apps/ai-service)
+  aiStatus           AIStatus            @default(NONE) @map("ai_status")
+  summary            String?             @db.Text
+  aiError            String?             @map("ai_error") @db.Text
+  transcriptSegments TranscriptSegment[]
+  chapters           VideoChapter[]
+  transcriptChunks   TranscriptChunk[]
+  aiJob              AIJob?
+
   createdAt DateTime    @default(now())
   updatedAt DateTime    @updatedAt
+}
+
+model TranscriptSegment {
+  id       String @id @default(uuid())
+  videoId  String @map("video_id")
+  video    Video  @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  startSec Float  @map("start_sec")
+  endSec   Float  @map("end_sec")
+  text     String @db.Text
+
+  @@index([videoId, startSec])
+}
+
+model VideoChapter {
+  id       String  @id @default(uuid())
+  videoId  String  @map("video_id")
+  video    Video   @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  startSec Float   @map("start_sec")
+  endSec   Float   @map("end_sec")
+  title    String
+  summary  String? @db.Text
+
+  @@index([videoId, startSec])
+}
+
+model TranscriptChunk {
+  id        String                        @id @default(uuid())
+  videoId   String                        @map("video_id")
+  video     Video                         @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  startSec  Float                         @map("start_sec")
+  endSec    Float                         @map("end_sec")
+  text      String                        @db.Text
+  embedding Unsupported("vector(1536)")?
+  createdAt DateTime                      @default(now())
+
+  @@index([videoId, startSec])
+}
+
+model AIJob {
+  id        String      @id @default(uuid())
+  videoId   String      @unique @map("video_id")
+  video     Video       @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  status    AIJobStatus @default(PENDING)
+  attempts  Int         @default(0)
+  lockedAt  DateTime?   @map("locked_at")
+  error     String?     @db.Text
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  @@index([status, createdAt])
 }

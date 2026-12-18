@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { signOut, useSession } from "next-auth/react";
 import { Lock, Play } from "lucide-react";
 import PlayerModal from "@/components/PlayerModal";
+import LibraryIntelligenceBar from "@/components/LibraryIntelligenceBar";
 import { useAuthUI } from "@/context/AuthContext";
 import { Video } from "@/types";
 
@@ -22,12 +23,21 @@ export default function VideoGallery({ videos }: { videos: Video[] }) {
     const { openAuthModal } = useAuthUI();
 
     const selectedId = searchParams.get("v");
+    const rawTime = Number(searchParams.get("t"));
+    const initialTime = Number.isFinite(rawTime) && rawTime > 0 ? rawTime : 0;
     const selected = videos.find((video) => video.id === selectedId) ?? null;
     const signedIn = status === "authenticated" && !!session?.appToken;
     const needsSignIn = status !== "loading" && !signedIn;
 
     const select = useCallback(
-        (id: string | null) => router.replace(id ? `/?v=${id}` : "/", { scroll: false }),
+        (id: string | null, timeSec?: number) => {
+            if (!id) {
+                router.replace("/", { scroll: false });
+                return;
+            }
+            const tParam = timeSec && timeSec > 0 ? `&t=${Math.floor(timeSec)}` : "";
+            router.replace(`/?v=${id}${tParam}`, { scroll: false });
+        },
         [router]
     );
     const closePlayer = useCallback(() => select(null), [select]);
@@ -43,6 +53,11 @@ export default function VideoGallery({ videos }: { videos: Video[] }) {
         if (needsSignIn) openAuthModal();
     };
 
+    const handleJumpToTimestamp = (videoId: string, seconds: number) => {
+        select(videoId, seconds);
+        if (needsSignIn) openAuthModal();
+    };
+
     if (videos.length === 0) {
         return (
             <div className="py-24 bg-white border border-gray-100 text-center">
@@ -53,6 +68,13 @@ export default function VideoGallery({ videos }: { videos: Video[] }) {
 
     return (
         <>
+            <LibraryIntelligenceBar
+                appToken={session?.appToken}
+                signedIn={signedIn}
+                onRequireAuth={openAuthModal}
+                onJumpToTimestamp={handleJumpToTimestamp}
+            />
+
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8">
                 {videos.map((video) => (
                     <VideoCard key={video.id} video={video} signedIn={signedIn} onClick={() => handleCardClick(video)} />
@@ -61,10 +83,12 @@ export default function VideoGallery({ videos }: { videos: Video[] }) {
 
             {selected && signedIn && (
                 <PlayerModal
-                    key={selected.id}
+                    key={`${selected.id}:${initialTime}`}
                     video={selected}
                     appToken={session.appToken!}
                     userEmail={session.user?.email ?? undefined}
+                    initialTime={initialTime}
+                    onSwitchVideo={(targetId, timeSec) => select(targetId, timeSec)}
                     onClose={closePlayer}
                     // The API token outlived its 24h: drop the session, which reopens the sign-in popup
                     onAuthError={() => signOut({ redirect: false })}

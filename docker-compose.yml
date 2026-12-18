@@ -8,5 +8,19 @@ services:
       # Host port 5004 is the one the old gateway listened on, so the reverse proxy
       # on the VPS keeps pointing at the same place.
       - "5004:5002"
+    environment:
+      AI_SERVICE_URL: http://ai-service:5003
+    depends_on:
+      - ai-service
+    env_file:
+      - .env
+
+  ai-service:
+    image: ghcr.io/amber-bisht/ai-service:latest
+    build:
+      context: ./apps/ai-service
+      dockerfile: Dockerfile
+    expose:
+      - "5003"
     env_file:
       - .env

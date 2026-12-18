@@ -25,6 +25,8 @@ router.get('/videos', async (_req: Request, res: Response) => {
                 description: true,
                 thumbnailUrl: true,
                 qualities: true,
+                aiStatus: true,
+                summary: true,
                 createdAt: true
             }
         });

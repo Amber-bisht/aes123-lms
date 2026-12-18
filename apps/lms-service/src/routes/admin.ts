@@ -34,6 +34,8 @@ const videoFields = {
     published: true,
     jobId: true,
     processingError: true,
+    aiStatus: true,
+    aiError: true,
     createdAt: true,
     updatedAt: true
 } satisfies Prisma.VideoSelect;
@@ -88,7 +90,17 @@ const refreshProcessingVideos = async () => {
             const job = await getTranscodeJob(jobId!);
 
             if (job.status === 'COMPLETE') {
-                await prisma.video.update({ where: { id }, data: { status: 'READY', processingError: null } });
+                await prisma.$transaction([
+                    prisma.video.update({
+                        where: { id },
+                        data: { status: 'READY', processingError: null, aiStatus: 'PENDING', aiError: null }
+                    }),
+                    prisma.aIJob.upsert({
+                        where: { videoId: id },
+                        create: { videoId: id, status: 'PENDING', attempts: 0, error: null },
+                        update: { status: 'PENDING', attempts: 0, lockedAt: null, error: null }
+                    })
+                ]);
             } else if (job.status === 'ERROR' && job.withAudio && sourceKey && failedForMissingAudio(job)) {
                 // A silent source (a screen recording, say): run it once more as video only
                 await submitTranscode(id, sourceKey, { audio: false });

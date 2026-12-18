@@ -7,6 +7,7 @@ on:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME_LMS: amber-bisht/lms-service
+  IMAGE_NAME_AI: amber-bisht/ai-service
 
 jobs:
   build-and-push:
@@ -33,6 +34,13 @@ jobs:
           context: ./apps/lms-service
           push: true
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LMS }}:latest
+
+      - name: Build and push AI Service
+        uses: docker/build-push-action@v5
+        with:
+          context: ./apps/ai-service
+          push: true
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_AI }}:latest
 
   deploy-backend:
     name: Deploy to VPS

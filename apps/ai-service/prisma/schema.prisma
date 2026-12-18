@@ -1,0 +1,178 @@
+// Prisma schema for the LMS demo.
+// Docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum VideoStatus {
+  PROCESSING // uploading, or MediaConvert is still transcoding
+  READY      // transcoded, encrypted and playable
+  FAILED     // the MediaConvert job failed (see processingError); can be retried
+}
+
+enum AIStatus {
+  NONE       // not queued yet
+  PENDING    // waiting in AIJob queue
+  PROCESSING // ASR, summary, chapters, or embedding generation running
+  READY      // transcript, summary, chapters, and embeddings are ready
+  FAILED     // AI pipeline failed (see aiError); can be retried
+}
+
+enum AIJobStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum PlaybackEventType {
+  PLAY // a signed playlist URL was issued
+  KEY  // the video key was handed out (once per player session)
+}
+
+model User {
+  id             String          @id @default(uuid())
+  email          String          @unique
+  role           Role            @default(USER)
+  ipLogs         IPLog[]
+  flags          SecurityFlag[]
+  playbackEvents PlaybackEvent[]
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+}
+
+// Server-side record of who was given what. The playback limits and the
+// security flags are worked out from this table, not from anything the browser reports.
+model PlaybackEvent {
+  id        String            @id @default(uuid())
+  userId    String
+  user      User              @relation(fields: [userId], references: [id])
+  videoId   String // not a relation: the record outlives a deleted video
+  type      PlaybackEventType
+  ip        String
+  createdAt DateTime          @default(now())
+
+  @@index([userId, type, createdAt])
+}
+
+model IPLog {
+  id                String   @id @default(uuid())
+  userId            String
+  user              User     @relation(fields: [userId], references: [id])
+  ip                String
+  userAgent         String?
+  city              String?
+  country           String?
+  deviceFingerprint String?
+  lastSeen          DateTime @default(now())
+  createdAt         DateTime @default(now())
+
+  @@index([userId])
+}
+
+model SecurityFlag {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  type      String // KEY_REQUEST_LIMIT, MANY_IPS
+  severity  String // LOW, MEDIUM, HIGH
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+model Video {
+  id           String  @id @default(uuid())
+  title        String
+  description  String? @db.Text // Markdown
+  thumbnailUrl String? @map("thumbnail_url") // S3 key, signed on read
+
+  // The raw upload, and the MediaConvert job that transcodes it
+  sourceKey       String? @map("source_key") // S3 key in the raw bucket
+  jobId           String? @map("job_id") // MediaConvert job id
+  processingError String? @map("processing_error") @db.Text
+
+  // Set when the MediaConvert job is submitted
+  videoUrl      String?  @map("video_url") // HLS master playlist (S3 key)
+  encryptionKey String?  @map("encryption_key") // AES-128 key, encrypted at rest (see services/keyvault.ts)
+  iv            String? // Hex IV shared by every segment (older videos). Null: each segment uses its sequence number.
+  qualities     String[] @default([]) // e.g. ["1080p", "480p"]
+
+  status    VideoStatus @default(PROCESSING)
+  published Boolean     @default(false)
+
+  // AI-Powered Video Intelligence state (populated asynchronously by apps/ai-service)
+  aiStatus           AIStatus            @default(NONE) @map("ai_status")
+  summary            String?             @db.Text
+  aiError            String?             @map("ai_error") @db.Text
+  transcriptSegments TranscriptSegment[]
+  chapters           VideoChapter[]
+  transcriptChunks   TranscriptChunk[]
+  aiJob              AIJob?
+
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+}
+
+model TranscriptSegment {
+  id       String @id @default(uuid())
+  videoId  String @map("video_id")
+  video    Video  @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  startSec Float  @map("start_sec")
+  endSec   Float  @map("end_sec")
+  text     String @db.Text
+
+  @@index([videoId, startSec])
+}
+
+model VideoChapter {
+  id       String  @id @default(uuid())
+  videoId  String  @map("video_id")
+  video    Video   @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  startSec Float   @map("start_sec")
+  endSec   Float   @map("end_sec")
+  title    String
+  summary  String? @db.Text
+
+  @@index([videoId, startSec])
+}
+
+model TranscriptChunk {
+  id        String                        @id @default(uuid())
+  videoId   String                        @map("video_id")
+  video     Video                         @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  startSec  Float                         @map("start_sec")
+  endSec    Float                         @map("end_sec")
+  text      String                        @db.Text
+  embedding Unsupported("vector(1536)")?
+  createdAt DateTime                      @default(now())
+
+  @@index([videoId, startSec])
+}
+
+model AIJob {
+  id        String      @id @default(uuid())
+  videoId   String      @unique @map("video_id")
+  video     Video       @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  status    AIJobStatus @default(PENDING)
+  attempts  Int         @default(0)
+  lockedAt  DateTime?   @map("locked_at")
+  error     String?     @db.Text
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  @@index([status, createdAt])
+}

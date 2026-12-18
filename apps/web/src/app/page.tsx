@@ -30,17 +30,13 @@ export default async function Home() {
       <div className="fixed inset-0 bg-gradient-mesh opacity-80 z-0 pointer-events-none" />
       <div className="fixed inset-0 bg-grid opacity-100 z-0 pointer-events-none" />
 
-      <main className="relative z-10 flex-1 w-full max-w-[1240px] mx-auto px-6 pt-14 pb-24">
-        <header className="max-w-3xl mb-14">
-          <p className="text-[10px] font-bold uppercase tracking-[0.4em] text-emerald-600 mb-4">Demo project</p>
-          <h1 className="text-4xl md:text-6xl font-black tracking-tighter leading-[0.95] uppercase mb-6">
-            Encrypted video streaming
-          </h1>
-          <p className="text-lg text-gray-600 font-medium leading-relaxed">
-            Every video here is AES-128 encrypted HLS, served through signed CloudFront URLs. The key
-            reaches your browser over a per-session ECDH handshake. Sign in with Google to play one.
-          </p>
-        </header>
+      <main className="relative z-10 flex-1 w-full max-w-[1240px] mx-auto px-6 pt-8 pb-20">
+        <p className="max-w-3xl text-sm text-gray-600 font-medium leading-relaxed mb-6">
+          Full-stack learning platform with adaptive HLS streaming (480p–1080p) transcoded via AWS Elemental
+          MediaConvert, AES-128 encryption over CloudFront signed URLs, and a per-session ECDH key handshake.
+          Powered asynchronously by Whisper ASR transcripts, automated chapters, pgvector semantic search, and
+          timestamp-grounded RAG Q&amp;A. Sign in with Google to play.
+        </p>
 
         {videos ? (
           <Suspense>

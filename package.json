@@ -6,7 +6,7 @@
         "packages/*"
     ],
     "scripts": {
-        "dev": "concurrently \"npm run dev --workspace=web\" \"npm run dev --workspace=lms-service\"",
+        "dev": "concurrently \"npm run dev --workspace=web\" \"npm run dev --workspace=lms-service\" \"npm run dev --workspace=ai-service\"",
         "install:all": "npm install"
     },
     "devDependencies": {

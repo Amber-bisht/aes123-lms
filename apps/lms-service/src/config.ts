@@ -50,3 +50,6 @@ export const SIGNED_URL_TTL_SECONDS = positiveInt('SIGNED_URL_TTL_SECONDS', 600)
  * CloudFront from the same address.
  */
 export const SIGNED_URL_BIND_IP = process.env.SIGNED_URL_BIND_IP === 'true';
+
+/** Internal URL of apps/ai-service (Docker: http://ai-service:5003, local dev: http://localhost:5003). */
+export const AI_SERVICE_URL = (process.env.AI_SERVICE_URL || 'http://localhost:5003').replace(/\/+$/, '');

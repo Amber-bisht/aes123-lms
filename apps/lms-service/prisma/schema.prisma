@@ -46,6 +46,7 @@ model User {
   id             String          @id @default(uuid())
   email          String          @unique
   role           Role            @default(USER)
+  aiMessageCount Int             @default(0) @map("ai_message_count")
   ipLogs         IPLog[]
   flags          SecurityFlag[]
   playbackEvents PlaybackEvent[]
@@ -96,6 +97,7 @@ model SecurityFlag {
 
 model Video {
   id           String  @id @default(uuid())
+  slug         String? @unique
   title        String
   description  String? @db.Text // Markdown
   thumbnailUrl String? @map("thumbnail_url") // S3 key, signed on read

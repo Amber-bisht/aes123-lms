@@ -6,6 +6,7 @@ import { TranscriptSegmentInput } from './providers';
 export interface VectorSearchHit {
     chunkId: string;
     videoId: string;
+    videoSlug: string | null;
     videoTitle: string;
     thumbnailUrl: string | null;
     startSec: number;
@@ -115,6 +116,7 @@ export async function searchSimilarChunks(params: {
         Array<{
             chunkId: string;
             videoId: string;
+            videoSlug: string | null;
             videoTitle: string;
             thumbnailUrl: string | null;
             startSec: number;
@@ -126,6 +128,7 @@ export async function searchSimilarChunks(params: {
         `SELECT
             tc.id AS "chunkId",
             tc.video_id AS "videoId",
+            v.slug AS "videoSlug",
             v.title AS "videoTitle",
             v.thumbnail_url AS "thumbnailUrl",
             tc.start_sec AS "startSec",

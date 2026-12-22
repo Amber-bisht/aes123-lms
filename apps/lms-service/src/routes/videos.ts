@@ -21,6 +21,7 @@ router.get('/videos', async (_req: Request, res: Response) => {
             orderBy: { createdAt: 'desc' },
             select: {
                 id: true,
+                slug: true,
                 title: true,
                 description: true,
                 thumbnailUrl: true,
@@ -41,11 +42,46 @@ router.get('/videos', async (_req: Request, res: Response) => {
     }
 });
 
+// GET /api/videos/:idOrSlug - public single-video metadata (no playlist URL or keys)
+router.get('/videos/:idOrSlug', async (req: Request, res: Response) => {
+    const key = String(req.params.idOrSlug);
+    try {
+        const video = await prisma.video.findFirst({
+            where: {
+                published: true,
+                status: 'READY',
+                OR: [{ id: key }, { slug: key }]
+            },
+            select: {
+                id: true,
+                slug: true,
+                title: true,
+                description: true,
+                thumbnailUrl: true,
+                qualities: true,
+                aiStatus: true,
+                summary: true,
+                createdAt: true
+            }
+        });
+
+        if (!video) return res.status(404).json({ error: 'Video not found' });
+
+        res.json({
+            ...video,
+            thumbnailUrl: signThumbnail(video.thumbnailUrl)
+        });
+    } catch (error) {
+        console.error('Get Video Error:', error);
+        res.status(500).json({ error: 'Failed to fetch video' });
+    }
+});
+
 // Any signed-in user can play a published video. Admins can also preview unpublished ones.
-const findPlayableVideo = (id: string, user: AuthRequest['user']) =>
+const findPlayableVideo = (idOrSlug: string, user: AuthRequest['user']) =>
     prisma.video.findFirst({
         where: {
-            id,
+            OR: [{ id: idOrSlug }, { slug: idOrSlug }],
             status: 'READY',
             ...(user?.role === 'ADMIN' ? {} : { published: true })
         }

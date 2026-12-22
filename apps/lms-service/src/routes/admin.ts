@@ -25,6 +25,7 @@ router.use(requireAdmin);
 // What the admin UI sees. The AES key and IV never leave the server through this API.
 const videoFields = {
     id: true,
+    slug: true,
     title: true,
     description: true,
     thumbnailUrl: true,
@@ -38,6 +39,33 @@ const videoFields = {
     createdAt: true,
     updatedAt: true
 } satisfies Prisma.VideoSelect;
+
+const RESERVED_SLUGS = new Set(['admin', 'api', 'auth', 'login', 'robots.txt', 'sitemap.xml', 'health']);
+
+const toSlug = (raw: string): string => {
+    const cleaned = raw
+        .toLowerCase()
+        .trim()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+    return cleaned || 'video';
+};
+
+const generateUniqueSlug = async (rawTitle: string, excludeId?: string): Promise<string> => {
+    let base = toSlug(rawTitle);
+    if (RESERVED_SLUGS.has(base)) base = `${base}-video`;
+
+    let candidate = base;
+    for (let suffix = 2; suffix < 100; suffix++) {
+        const existing = await prisma.video.findFirst({
+            where: { slug: candidate, ...(excludeId ? { NOT: { id: excludeId } } : {}) },
+            select: { id: true }
+        });
+        if (!existing) return candidate;
+        candidate = `${base}-${suffix}`;
+    }
+    return `${base}-${crypto.randomBytes(3).toString('hex')}`;
+};
 
 type AdminVideo = Prisma.VideoGetPayload<{ select: typeof videoFields }>;
 
@@ -106,8 +134,9 @@ router.post('/videos/upload-url', async (req: Request, res: Response) => {
 
     try {
         const url = await generateUploadUrl(key, contentType, process.env.S3_BUCKET_RAW);
+        const slug = await generateUniqueSlug(cleanTitle);
         const video = await prisma.video.create({
-            data: { id, title: cleanTitle, sourceKey: key },
+            data: { id, slug, title: cleanTitle, sourceKey: key },
             select: videoFields
         });
         res.json({ url, key, video: present(video) });
@@ -156,9 +185,10 @@ router.post('/videos/:id/process', async (req: Request, res: Response) => {
     }
 });
 
-// PATCH /api/admin/videos/:id - edit title, description, thumbnail or published state
+// PATCH /api/admin/videos/:id - edit title, slug, description, thumbnail or published state
 router.patch('/videos/:id', async (req: Request, res: Response) => {
-    const { title, description, thumbnailUrl, published } = req.body ?? {};
+    const id = String(req.params.id);
+    const { title, slug, description, thumbnailUrl, published } = req.body ?? {};
     const data: Prisma.VideoUpdateInput = {};
 
     if (title !== undefined) {
@@ -166,6 +196,23 @@ router.patch('/videos/:id', async (req: Request, res: Response) => {
             return res.status(400).json({ error: 'title cannot be empty' });
         }
         data.title = title.trim();
+    }
+    if (slug !== undefined) {
+        if (typeof slug !== 'string' || !slug.trim()) {
+            return res.status(400).json({ error: 'slug cannot be empty' });
+        }
+        const normalized = toSlug(slug);
+        if (RESERVED_SLUGS.has(normalized)) {
+            return res.status(400).json({ error: `Slug "${normalized}" is reserved` });
+        }
+        const taken = await prisma.video.findFirst({
+            where: { slug: normalized, NOT: { id } },
+            select: { id: true }
+        });
+        if (taken) {
+            return res.status(409).json({ error: `Slug "${normalized}" is already in use` });
+        }
+        data.slug = normalized;
     }
     if (description !== undefined) {
         data.description = typeof description === 'string' && description.trim() ? description : null;

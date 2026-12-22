@@ -5,6 +5,7 @@ import { searchSimilarChunks } from './vectorStore';
 
 export interface TimestampCitation {
     videoId: string;
+    videoSlug: string | null;
     videoTitle: string;
     startSec: number;
     endSec: number;
@@ -32,11 +33,11 @@ export async function answerVideoQuestion(params: {
 
     const video = await prisma.video.findFirst({
         where: {
-            id: videoId,
+            OR: [{ id: videoId }, { slug: videoId }],
             status: 'READY',
             ...(includeUnpublished ? {} : { published: true })
         },
-        select: { id: true, title: true, summary: true, aiStatus: true }
+        select: { id: true, slug: true, title: true, summary: true, aiStatus: true }
     });
 
     if (!video) {
@@ -100,6 +101,7 @@ If the transcript excerpts do not contain the answer, say so clearly without inv
     const citedHits = hits.filter(h => answer.includes(formatTimestamp(h.startSec)));
     const selected = (citedHits.length > 0 ? citedHits : hits.slice(0, 3)).map(h => ({
         videoId: h.videoId,
+        videoSlug: h.videoSlug,
         videoTitle: h.videoTitle,
         startSec: h.startSec,
         endSec: h.endSec,

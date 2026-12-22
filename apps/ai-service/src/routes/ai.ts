@@ -2,7 +2,8 @@ import crypto from 'crypto';
 import { Router, Request, Response } from 'express';
 import { formatTimestamp, INTERNAL_WEBHOOK_SECRET } from '../config';
 import { prisma } from '../db';
-import { authenticateJWT, AuthRequest, isAdminUser, optionalJWT, requireAdmin } from '../middleware/auth';
+import { authenticateJWT, AuthRequest, isAdminUser, requireAdmin } from '../middleware/auth';
+import { enforceLifetimeAIMessageLimit } from '../middleware/quota';
 import { runVideoAgent } from '../services/agent';
 import { embedTexts } from '../services/providers';
 import { answerVideoQuestion, ChatTurn } from '../services/rag';
@@ -15,9 +16,10 @@ const router = Router();
 router.get('/videos/:id', authenticateJWT, async (req: AuthRequest, res: Response) => {
     try {
         const admin = await isAdminUser(req.user);
+        const key = String(req.params.id);
         const video = await prisma.video.findFirst({
             where: {
-                id: String(req.params.id),
+                OR: [{ id: key }, { slug: key }],
                 status: 'READY',
                 ...(admin ? {} : { published: true })
             },
@@ -57,8 +59,8 @@ router.get('/videos/:id', authenticateJWT, async (req: AuthRequest, res: Respons
     }
 });
 
-// GET /api/ai/search?q=...&limit=... - semantic vector search across transcripts
-router.get('/search', optionalJWT, async (req: AuthRequest, res: Response) => {
+// GET /api/ai/search?q=...&limit=... - semantic vector search across transcripts (auth required)
+router.get('/search', authenticateJWT, async (req: AuthRequest, res: Response) => {
     const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     if (query.length < 2) {
         return res.status(400).json({ error: 'Search query must be at least 2 characters' });
@@ -80,6 +82,7 @@ router.get('/search', optionalJWT, async (req: AuthRequest, res: Response) => {
             results: hits.map(h => ({
                 chunkId: h.chunkId,
                 videoId: h.videoId,
+                videoSlug: h.videoSlug,
                 videoTitle: h.videoTitle,
                 startSec: h.startSec,
                 endSec: h.endSec,
@@ -96,7 +99,7 @@ router.get('/search', optionalJWT, async (req: AuthRequest, res: Response) => {
 });
 
 // POST /api/ai/videos/:id/ask - single-video RAG Q&A with timestamp-grounded citations
-router.post('/videos/:id/ask', authenticateJWT, async (req: AuthRequest, res: Response) => {
+router.post('/videos/:id/ask', authenticateJWT, enforceLifetimeAIMessageLimit, async (req: AuthRequest, res: Response) => {
     const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
     const history = Array.isArray(req.body?.history) ? (req.body.history as ChatTurn[]) : [];
 
@@ -122,7 +125,7 @@ router.post('/videos/:id/ask', authenticateJWT, async (req: AuthRequest, res: Re
 });
 
 // POST /api/ai/agent/ask - multi-step AI agent workflow for contextual video retrieval
-router.post('/agent/ask', authenticateJWT, async (req: AuthRequest, res: Response) => {
+router.post('/agent/ask', authenticateJWT, enforceLifetimeAIMessageLimit, async (req: AuthRequest, res: Response) => {
     const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
     const videoId = typeof req.body?.videoId === 'string' && req.body.videoId.trim() ? req.body.videoId.trim() : undefined;
     const history = Array.isArray(req.body?.history) ? (req.body.history as ChatTurn[]) : [];

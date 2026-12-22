@@ -134,6 +134,7 @@ export async function runVideoAgent(params: {
             for (const h of hits) {
                 recordCitation({
                     videoId: h.videoId,
+                    videoSlug: h.videoSlug,
                     videoTitle: h.videoTitle,
                     startSec: h.startSec,
                     endSec: h.endSec,
@@ -196,7 +197,7 @@ export async function runVideoAgent(params: {
                     status: 'READY',
                     ...(includeUnpublished ? {} : { published: true })
                 },
-                select: { id: true, title: true }
+                select: { id: true, slug: true, title: true }
             });
             if (!video) return JSON.stringify({ error: 'Video not found' });
 
@@ -213,6 +214,7 @@ export async function runVideoAgent(params: {
             if (segs.length > 0) {
                 recordCitation({
                     videoId: video.id,
+                    videoSlug: video.slug,
                     videoTitle: video.title,
                     startSec: segs[0].startSec,
                     endSec: segs[segs.length - 1].endSec,
@@ -300,6 +302,7 @@ Ground every factual claim in retrieved transcript evidence and cite video title
         for (const h of hits) {
             recordCitation({
                 videoId: h.videoId,
+                videoSlug: h.videoSlug,
                 videoTitle: h.videoTitle,
                 startSec: h.startSec,
                 endSec: h.endSec,

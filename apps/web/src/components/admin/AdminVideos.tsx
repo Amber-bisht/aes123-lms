@@ -274,6 +274,9 @@ export default function AdminVideos({ appToken, userEmail }: { appToken: string;
 
                             <div className="flex-1 min-w-0">
                                 <p className="text-sm font-bold uppercase tracking-tight text-gray-900 truncate">{video.title}</p>
+                                {video.slug && (
+                                    <p className="mt-1 text-[11px] font-mono text-gray-400 truncate">/{video.slug}</p>
+                                )}
                                 <div className="mt-2 flex flex-wrap items-center gap-2">
                                     <StatusBadge video={video} uploadingHere={uploadingId === video.id} />
                                     {video.status === "READY" && <AIStatusBadge status={video.aiStatus} />}
@@ -476,6 +479,7 @@ function VideoEditor({
     onCancel: () => void;
 }) {
     const [title, setTitle] = useState(video.title);
+    const [slug, setSlug] = useState(video.slug ?? "");
     const [description, setDescription] = useState(video.description ?? "");
     // A newly uploaded thumbnail: `key` is what gets saved, `previewUrl` is only for showing it here
     const [newThumbnail, setNewThumbnail] = useState<{ key: string; previewUrl: string } | null>(null);
@@ -509,6 +513,7 @@ function VideoEditor({
                     method: "PATCH",
                     body: JSON.stringify({
                         title,
+                        ...(slug.trim() ? { slug: slug.trim() } : {}),
                         description,
                         ...(newThumbnail ? { thumbnailUrl: newThumbnail.key } : {}),
                     }),
@@ -526,6 +531,16 @@ function VideoEditor({
                 <label className="block">
                     <span className={`${labelClass} block mb-2`}>Title</span>
                     <input type="text" value={title} onChange={(e) => setTitle(e.target.value)} className={inputClass} />
+                </label>
+                <label className="block">
+                    <span className={`${labelClass} block mb-2`}>URL Slug (/slug)</span>
+                    <input
+                        type="text"
+                        value={slug}
+                        onChange={(e) => setSlug(e.target.value)}
+                        placeholder="e.g. my-lecture-slug"
+                        className={`${inputClass} font-mono text-xs`}
+                    />
                 </label>
                 <label className="block">
                     <span className={`${labelClass} block mb-2`}>Description (Markdown)</span>

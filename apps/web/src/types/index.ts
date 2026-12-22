@@ -3,6 +3,7 @@ export type AIStatus = "NONE" | "PENDING" | "PROCESSING" | "READY" | "FAILED";
 // What GET /api/videos returns. Never contains a playlist URL or a key.
 export interface Video {
     id: string;
+    slug: string | null;
     title: string;
     description: string | null; // Markdown
     thumbnailUrl: string | null; // Signed CloudFront URL
@@ -52,6 +53,7 @@ export interface VideoIntelligence {
 export interface SemanticSearchResult {
     chunkId: string;
     videoId: string;
+    videoSlug: string | null;
     videoTitle: string;
     startSec: number;
     endSec: number;
@@ -62,6 +64,7 @@ export interface SemanticSearchResult {
 
 export interface TimestampCitation {
     videoId: string;
+    videoSlug: string | null;
     videoTitle: string;
     startSec: number;
     endSec: number;
@@ -79,6 +82,7 @@ export interface AdminUser {
     id: string;
     email: string;
     role: "USER" | "ADMIN";
+    aiMessageCount?: number;
     createdAt: string;
     sessionsLast24h: number; // Player sessions started in the last 24 hours, counted by the API
     ipLogs: {

@@ -43,8 +43,7 @@ const nextConfig: NextConfig = {
     return [
       { source: '/courses', destination: '/', permanent: true },
       { source: '/dashboard', destination: '/', permanent: true },
-      { source: '/admin/user', destination: '/admin', permanent: true },
-      { source: '/admin/users', destination: '/admin', permanent: true },
+      { source: '/admin/users', destination: '/admin/user', permanent: true },
     ];
   },
 };

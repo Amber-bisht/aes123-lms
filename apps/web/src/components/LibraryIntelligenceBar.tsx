@@ -11,7 +11,7 @@ interface LibraryIntelligenceBarProps {
     appToken?: string;
     signedIn: boolean;
     onRequireAuth: () => void;
-    onJumpToTimestamp: (videoId: string, seconds: number) => void;
+    onJumpToTimestamp: (videoSlugOrId: string, seconds: number) => void;
 }
 
 export default function LibraryIntelligenceBar({
@@ -43,7 +43,7 @@ export default function LibraryIntelligenceBar({
         const trimmed = query.trim();
         if (trimmed.length < 2 || busy) return;
 
-        if (mode === "agent" && !signedIn) {
+        if (!signedIn || !appToken) {
             onRequireAuth();
             return;
         }
@@ -164,7 +164,7 @@ export default function LibraryIntelligenceBar({
                                 <button
                                     key={hit.chunkId}
                                     type="button"
-                                    onClick={() => onJumpToTimestamp(hit.videoId, hit.startSec)}
+                                    onClick={() => onJumpToTimestamp(hit.videoSlug || hit.videoId, hit.startSec)}
                                     className="text-left border border-gray-100 hover:border-gray-900 p-4 transition-colors"
                                 >
                                     <div className="flex items-center justify-between gap-2 mb-1.5">
@@ -209,7 +209,7 @@ export default function LibraryIntelligenceBar({
                                 <button
                                     key={idx}
                                     type="button"
-                                    onClick={() => onJumpToTimestamp(c.videoId, c.startSec)}
+                                    onClick={() => onJumpToTimestamp(c.videoSlug || c.videoId, c.startSec)}
                                     title={c.quote}
                                     className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider bg-gray-50 border border-gray-200 text-gray-800 hover:border-gray-900 transition-colors"
                                 >

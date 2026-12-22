@@ -110,6 +110,11 @@ export default function AdminUsers({ appToken }: { appToken: string }) {
                                                     <Mail className="w-3 h-3" />
                                                     <span className="text-[10px] font-bold tracking-wide">{user.email}</span>
                                                 </div>
+                                                {typeof user.aiMessageCount === "number" && (
+                                                    <p className="mt-2 text-[10px] font-bold uppercase tracking-widest text-gray-400">
+                                                        AI msgs: <span className="text-gray-700 tabular-nums">{user.aiMessageCount}</span> / 100
+                                                    </p>
+                                                )}
                                             </td>
 
                                             <td className="px-6 py-5">

@@ -94,12 +94,12 @@ function VideoCard({
                             className="absolute inset-0 bg-cover bg-center transition-transform duration-700 group-hover:scale-105"
                         />
                     )}
-                    <div className="absolute inset-0 flex items-center justify-center bg-black/10 group-hover:bg-black/30 transition-colors">
-                        <div className="w-14 h-14 bg-white flex items-center justify-center shadow-2xl transition-transform duration-300 group-hover:scale-110">
+                    <div className="absolute inset-0 flex items-center justify-center bg-black/5 group-hover:bg-black/25 transition-colors">
+                        <div className="w-14 h-14 bg-white/20 backdrop-blur-md border border-white/40 flex items-center justify-center transition-all duration-300 group-hover:scale-110 group-hover:bg-white/35">
                             {signedIn ? (
-                                <Play className="w-5 h-5 text-gray-900 fill-gray-900" />
+                                <Play className="w-5 h-5 text-white fill-white" />
                             ) : (
-                                <Lock className="w-5 h-5 text-gray-900" />
+                                <Lock className="w-5 h-5 text-white" />
                             )}
                         </div>
                     </div>

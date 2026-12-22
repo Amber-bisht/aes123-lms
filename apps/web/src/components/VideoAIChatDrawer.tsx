@@ -108,7 +108,7 @@ export default function VideoAIChatDrawer({
     };
 
     return (
-        <aside className="bg-white border border-gray-200 shadow-lg flex flex-col h-[540px] lg:h-[calc(100vh-7.5rem)] lg:sticky lg:top-24">
+        <aside className="bg-white border border-gray-200 shadow-sm flex flex-col h-[480px] lg:h-full lg:absolute lg:inset-0">
             <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-gray-100 bg-gray-50/70">
                 <div className="flex items-center gap-2 min-w-0">
                     <Sparkles className="w-4 h-4 text-emerald-600 shrink-0" />

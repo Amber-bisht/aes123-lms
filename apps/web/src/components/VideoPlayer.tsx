@@ -462,7 +462,7 @@ export default function VideoPlayer({
 
     return (
         <div 
-            className="relative w-full aspect-video bg-black rounded-[2.5rem] overflow-hidden shadow-2xl shadow-gray-200 border border-gray-100 group video-container"
+            className="relative w-full aspect-video bg-black overflow-hidden group video-container"
             onDoubleClick={toggleFullscreen}
             onMouseMove={handleMouseMove}
             onMouseLeave={() => isPlaying && setShowControls(false)}

@@ -160,200 +160,199 @@ export default function VideoWatchView({ video }: { video: Video }) {
                     </button>
                 </div>
 
-                <div className={chatOpen ? "grid grid-cols-1 lg:grid-cols-[1fr_400px] xl:grid-cols-[1fr_430px] gap-8 items-start" : ""}>
-                    <div className="min-w-0">
-                        {/* Video Player */}
-                        <div className="relative aspect-video bg-gray-950 border border-gray-200 shadow-sm overflow-hidden">
-                            {!signedIn ? (
-                                <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-gray-950">
-                                    {video.thumbnailUrl && (
-                                        <div
-                                            style={{ backgroundImage: `url(${JSON.stringify(video.thumbnailUrl)})` }}
-                                            className="absolute inset-0 bg-cover bg-center opacity-30"
-                                        />
-                                    )}
-                                    <div className="relative z-10 max-w-sm">
-                                        <Lock className="w-7 h-7 text-white/80 mx-auto mb-3" />
-                                        <p className="text-xs font-bold uppercase tracking-widest text-white mb-4">
-                                            Sign in with Google to play this encrypted video
-                                        </p>
-                                        <button
-                                            type="button"
-                                            onClick={openAuthModal}
-                                            className="bg-white text-gray-900 px-6 py-3 text-[10px] font-bold uppercase tracking-widest hover:bg-gray-200 transition-colors"
-                                        >
-                                            Sign in with Google
-                                        </button>
-                                    </div>
-                                </div>
-                            ) : playback ? (
-                                <VideoPlayer
-                                    src={playback.src}
-                                    signedQuery={playback.signedQuery}
-                                    videoId={video.id}
-                                    appToken={appToken!}
-                                    userEmail={session?.user?.email ?? undefined}
-                                    poster={video.thumbnailUrl ?? undefined}
-                                    initialTime={initialTime}
-                                    seekRequest={seekRequest}
-                                    onTimeUpdate={setCurrentTime}
-                                />
-                            ) : playError ? (
-                                <div className="absolute inset-0 flex items-center justify-center p-8 text-center">
-                                    <p className="text-xs font-bold uppercase tracking-widest text-white/70">
-                                        {playError}
+                {/* Top Row: Video Player + Same-Height Right AI Chat Window */}
+                <div className={chatOpen ? "grid grid-cols-1 lg:grid-cols-[1fr_400px] xl:grid-cols-[1fr_430px] gap-6 items-stretch" : ""}>
+                    <div className="relative aspect-video bg-gray-950 border border-gray-200 overflow-hidden">
+                        {!signedIn ? (
+                            <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-gray-950">
+                                {video.thumbnailUrl && (
+                                    <div
+                                        style={{ backgroundImage: `url(${JSON.stringify(video.thumbnailUrl)})` }}
+                                        className="absolute inset-0 bg-cover bg-center opacity-30"
+                                    />
+                                )}
+                                <div className="relative z-10 max-w-sm">
+                                    <Lock className="w-7 h-7 text-white/80 mx-auto mb-3" />
+                                    <p className="text-xs font-bold uppercase tracking-widest text-white mb-4">
+                                        Sign in with Google to play this encrypted video
                                     </p>
+                                    <button
+                                        type="button"
+                                        onClick={openAuthModal}
+                                        className="bg-white text-gray-900 px-6 py-3 text-[10px] font-bold uppercase tracking-widest hover:bg-gray-200 transition-colors"
+                                    >
+                                        Sign in with Google
+                                    </button>
                                 </div>
-                            ) : (
-                                <div className="absolute inset-0 flex flex-col items-center justify-center gap-3">
-                                    <Loader2 className="w-7 h-7 animate-spin text-white/60" />
-                                    <p className="text-[10px] font-bold uppercase tracking-widest text-white/50">
-                                        Loading encrypted stream
-                                    </p>
-                                </div>
-                            )}
-                        </div>
-
-                        {/* Title + Ask AI CTA bar below video */}
-                        <div className="mt-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-gray-100">
-                            <div>
-                                <h1 className="text-2xl sm:text-3xl font-black tracking-tight uppercase text-gray-900">
-                                    {video.title}
-                                </h1>
-                                <p className="mt-1 text-[10px] font-bold uppercase tracking-widest text-gray-400">
-                                    /{video.slug || video.id}
-                                    {video.qualities.length > 0 ? ` · ${video.qualities.join(" / ")}` : ""}
+                            </div>
+                        ) : playback ? (
+                            <VideoPlayer
+                                src={playback.src}
+                                signedQuery={playback.signedQuery}
+                                videoId={video.id}
+                                appToken={appToken!}
+                                userEmail={session?.user?.email ?? undefined}
+                                poster={video.thumbnailUrl ?? undefined}
+                                initialTime={initialTime}
+                                seekRequest={seekRequest}
+                                onTimeUpdate={setCurrentTime}
+                            />
+                        ) : playError ? (
+                            <div className="absolute inset-0 flex items-center justify-center p-8 text-center">
+                                <p className="text-xs font-bold uppercase tracking-widest text-white/70">
+                                    {playError}
                                 </p>
                             </div>
-
-                            <button
-                                type="button"
-                                onClick={handleOpenAskAI}
-                                className="inline-flex items-center justify-center gap-2 bg-gray-900 text-white px-5 py-3 text-[10px] font-bold uppercase tracking-widest hover:bg-gray-700 transition-colors shrink-0"
-                            >
-                                <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
-                                Ask AI Question
-                            </button>
-                        </div>
-
-                        {/* Simple tabs below: Notes (.md) | Chapters | Transcript */}
-                        {signedIn && intel && (intel.chapters.length > 0 || intel.segments.length > 0) && (
-                            <div className="mt-5 flex items-center gap-2">
-                                <button
-                                    type="button"
-                                    onClick={() => setInfoTab("notes")}
-                                    className={`px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest border transition-colors ${
-                                        infoTab === "notes"
-                                            ? "bg-gray-900 text-white border-gray-900"
-                                            : "bg-white text-gray-500 border-gray-200 hover:text-gray-900"
-                                    }`}
-                                >
-                                    Notes
-                                </button>
-                                {intel.chapters.length > 0 && (
-                                    <button
-                                        type="button"
-                                        onClick={() => setInfoTab("chapters")}
-                                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest border transition-colors ${
-                                            infoTab === "chapters"
-                                                ? "bg-gray-900 text-white border-gray-900"
-                                                : "bg-white text-gray-500 border-gray-200 hover:text-gray-900"
-                                        }`}
-                                    >
-                                        <BookOpen className="w-3 h-3" />
-                                        Chapters ({intel.chapters.length})
-                                    </button>
-                                )}
-                                {intel.segments.length > 0 && (
-                                    <button
-                                        type="button"
-                                        onClick={() => setInfoTab("transcript")}
-                                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest border transition-colors ${
-                                            infoTab === "transcript"
-                                                ? "bg-gray-900 text-white border-gray-900"
-                                                : "bg-white text-gray-500 border-gray-200 hover:text-gray-900"
-                                        }`}
-                                    >
-                                        <Clock className="w-3 h-3" />
-                                        Transcript
-                                    </button>
-                                )}
-                            </div>
-                        )}
-
-                        {infoTab === "chapters" && intel ? (
-                            <div className="mt-6 space-y-2">
-                                {intel.chapters.map((ch) => {
-                                    const active = currentTime >= ch.startSec && currentTime < ch.endSec;
-                                    return (
-                                        <button
-                                            key={ch.id}
-                                            type="button"
-                                            onClick={() => seekTo(ch.startSec)}
-                                            className={`w-full text-left p-4 border transition-colors ${
-                                                active
-                                                    ? "border-emerald-500 bg-emerald-50/60"
-                                                    : "border-gray-200 bg-white hover:border-gray-900"
-                                            }`}
-                                        >
-                                            <div className="flex items-center justify-between gap-3 mb-1">
-                                                <span className="text-xs font-bold text-gray-900">{ch.title}</span>
-                                                <span className="text-[10px] font-bold tabular-nums text-emerald-700">
-                                                    {formatTime(ch.startSec)}
-                                                </span>
-                                            </div>
-                                            {ch.summary && <p className="text-xs text-gray-600">{ch.summary}</p>}
-                                        </button>
-                                    );
-                                })}
-                            </div>
-                        ) : infoTab === "transcript" && intel ? (
-                            <div className="mt-6 bg-white border border-gray-200 divide-y divide-gray-100 max-h-96 overflow-y-auto">
-                                {intel.segments.map((seg) => {
-                                    const active = currentTime >= seg.startSec && currentTime < seg.endSec;
-                                    return (
-                                        <button
-                                            key={seg.id}
-                                            type="button"
-                                            onClick={() => seekTo(seg.startSec)}
-                                            className={`w-full text-left flex items-start gap-3 px-4 py-2.5 text-xs transition-colors ${
-                                                active ? "bg-emerald-50 text-gray-900" : "hover:bg-gray-50 text-gray-700"
-                                            }`}
-                                        >
-                                            <span className="font-bold tabular-nums text-emerald-700 shrink-0 pt-0.5">
-                                                {formatTime(seg.startSec)}
-                                            </span>
-                                            <span>{seg.text}</span>
-                                        </button>
-                                    );
-                                })}
-                            </div>
                         ) : (
-                            /* Simple rendered .md below the video */
-                            <div className="mt-6 max-w-3xl text-sm leading-relaxed text-gray-700 [&_a]:underline [&_code]:bg-gray-100 [&_code]:px-1.5 [&_code]:py-0.5 [&_h1]:text-xl [&_h1]:font-bold [&_h1]:text-gray-900 [&_h1]:mb-3 [&_h2]:text-lg [&_h2]:font-bold [&_h2]:text-gray-900 [&_h2]:mb-2 [&_h3]:font-bold [&_h3]:text-gray-900 [&_h3]:mb-2 [&_li]:mb-1 [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:mb-4 [&_p]:mb-4 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:mb-4">
-                                {video.description ? (
-                                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{video.description}</ReactMarkdown>
-                                ) : intel?.summary ? (
-                                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{intel.summary}</ReactMarkdown>
-                                ) : (
-                                    <p className="text-xs text-gray-400">No notes added for this video yet.</p>
-                                )}
+                            <div className="absolute inset-0 flex flex-col items-center justify-center gap-3">
+                                <Loader2 className="w-7 h-7 animate-spin text-white/60" />
+                                <p className="text-[10px] font-bold uppercase tracking-widest text-white/50">
+                                    Loading encrypted stream
+                                </p>
                             </div>
                         )}
                     </div>
 
-                    {/* Right-side AI chat window */}
                     {chatOpen && (
-                        <VideoAIChatDrawer
-                            videoId={video.id}
-                            videoTitle={video.title}
-                            signedIn={signedIn}
-                            appToken={appToken}
-                            onRequireAuth={openAuthModal}
-                            onAuthError={() => signOut({ redirect: false })}
-                            onSeek={seekTo}
-                            onClose={() => setChatOpen(false)}
-                        />
+                        <div className="relative min-h-[480px] lg:min-h-0">
+                            <VideoAIChatDrawer
+                                videoId={video.id}
+                                videoTitle={video.title}
+                                signedIn={signedIn}
+                                appToken={appToken}
+                                onRequireAuth={openAuthModal}
+                                onAuthError={() => signOut({ redirect: false })}
+                                onSeek={seekTo}
+                                onClose={() => setChatOpen(false)}
+                            />
+                        </div>
+                    )}
+                </div>
+
+                {/* Below Video: Title + Ask AI button + Tabs + Simple Rendered .md */}
+                <div className="mt-6 max-w-4xl">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-gray-100">
+                        <div>
+                            <h1 className="text-2xl sm:text-3xl font-black tracking-tight uppercase text-gray-900">
+                                {video.title}
+                            </h1>
+                            <p className="mt-1 text-[10px] font-bold uppercase tracking-widest text-gray-400">
+                                /{video.slug || video.id}
+                                {video.qualities.length > 0 ? ` · ${video.qualities.join(" / ")}` : ""}
+                            </p>
+                        </div>
+
+                        <button
+                            type="button"
+                            onClick={handleOpenAskAI}
+                            className="inline-flex items-center justify-center gap-2 bg-gray-900 text-white px-5 py-3 text-[10px] font-bold uppercase tracking-widest hover:bg-gray-700 transition-colors shrink-0"
+                        >
+                            <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+                            Ask AI Question
+                        </button>
+                    </div>
+
+                    {signedIn && intel && (intel.chapters.length > 0 || intel.segments.length > 0) && (
+                        <div className="mt-5 flex items-center gap-2">
+                            <button
+                                type="button"
+                                onClick={() => setInfoTab("notes")}
+                                className={`px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest border transition-colors ${
+                                    infoTab === "notes"
+                                        ? "bg-gray-900 text-white border-gray-900"
+                                        : "bg-white text-gray-500 border-gray-200 hover:text-gray-900"
+                                }`}
+                            >
+                                Notes
+                            </button>
+                            {intel.chapters.length > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={() => setInfoTab("chapters")}
+                                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest border transition-colors ${
+                                        infoTab === "chapters"
+                                            ? "bg-gray-900 text-white border-gray-900"
+                                            : "bg-white text-gray-500 border-gray-200 hover:text-gray-900"
+                                    }`}
+                                >
+                                    <BookOpen className="w-3 h-3" />
+                                    Chapters ({intel.chapters.length})
+                                </button>
+                            )}
+                            {intel.segments.length > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={() => setInfoTab("transcript")}
+                                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest border transition-colors ${
+                                        infoTab === "transcript"
+                                            ? "bg-gray-900 text-white border-gray-900"
+                                            : "bg-white text-gray-500 border-gray-200 hover:text-gray-900"
+                                    }`}
+                                >
+                                    <Clock className="w-3 h-3" />
+                                    Transcript
+                                </button>
+                            )}
+                        </div>
+                    )}
+
+                    {infoTab === "chapters" && intel ? (
+                        <div className="mt-6 space-y-2">
+                            {intel.chapters.map((ch) => {
+                                const active = currentTime >= ch.startSec && currentTime < ch.endSec;
+                                return (
+                                    <button
+                                        key={ch.id}
+                                        type="button"
+                                        onClick={() => seekTo(ch.startSec)}
+                                        className={`w-full text-left p-4 border transition-colors ${
+                                            active
+                                                ? "border-emerald-500 bg-emerald-50/60"
+                                                : "border-gray-200 bg-white hover:border-gray-900"
+                                        }`}
+                                    >
+                                        <div className="flex items-center justify-between gap-3 mb-1">
+                                            <span className="text-xs font-bold text-gray-900">{ch.title}</span>
+                                            <span className="text-[10px] font-bold tabular-nums text-emerald-700">
+                                                {formatTime(ch.startSec)}
+                                            </span>
+                                        </div>
+                                        {ch.summary && <p className="text-xs text-gray-600">{ch.summary}</p>}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    ) : infoTab === "transcript" && intel ? (
+                        <div className="mt-6 bg-white border border-gray-200 divide-y divide-gray-100 max-h-96 overflow-y-auto">
+                            {intel.segments.map((seg) => {
+                                const active = currentTime >= seg.startSec && currentTime < seg.endSec;
+                                return (
+                                    <button
+                                        key={seg.id}
+                                        type="button"
+                                        onClick={() => seekTo(seg.startSec)}
+                                        className={`w-full text-left flex items-start gap-3 px-4 py-2.5 text-xs transition-colors ${
+                                            active ? "bg-emerald-50 text-gray-900" : "hover:bg-gray-50 text-gray-700"
+                                        }`}
+                                    >
+                                        <span className="font-bold tabular-nums text-emerald-700 shrink-0 pt-0.5">
+                                            {formatTime(seg.startSec)}
+                                        </span>
+                                        <span>{seg.text}</span>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    ) : (
+                        <div className="mt-6 max-w-3xl text-sm leading-relaxed text-gray-700 [&_a]:underline [&_code]:bg-gray-100 [&_code]:px-1.5 [&_code]:py-0.5 [&_h1]:text-xl [&_h1]:font-bold [&_h1]:text-gray-900 [&_h1]:mb-3 [&_h2]:text-lg [&_h2]:font-bold [&_h2]:text-gray-900 [&_h2]:mb-2 [&_h3]:font-bold [&_h3]:text-gray-900 [&_h3]:mb-2 [&_li]:mb-1 [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:mb-4 [&_p]:mb-4 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:mb-4">
+                            {video.description ? (
+                                <ReactMarkdown remarkPlugins={[remarkGfm]}>{video.description}</ReactMarkdown>
+                            ) : intel?.summary ? (
+                                <ReactMarkdown remarkPlugins={[remarkGfm]}>{intel.summary}</ReactMarkdown>
+                            ) : (
+                                <p className="text-xs text-gray-400">No notes added for this video yet.</p>
+                            )}
+                        </div>
                     )}
                 </div>
             </main>

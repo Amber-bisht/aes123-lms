@@ -50,6 +50,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Encode docker-compose.yml
+        run: echo "COMPOSE_B64=$(base64 -w0 docker-compose.yml)" >> "$GITHUB_ENV"
+
       - name: Deploy to VPS via SSH
         uses: appleboy/ssh-action@v1.0.3
         with:
@@ -57,27 +60,22 @@ jobs:
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           password: ${{ secrets.VPS_PASSWORD }} # Fallback password
+          envs: COMPOSE_B64
           script: |
-            # Ensure the target directory exists and is a git repo
-            if [ ! -d "$HOME/lms-app/.git" ]; then
-              rm -rf "$HOME/lms-app"
-              mkdir -p "$HOME/lms-app"
-              git clone https://github.com/${{ github.repository }}.git "$HOME/lms-app"
-            fi
-            
+            mkdir -p "$HOME/lms-app"
             cd "$HOME/lms-app"
-            git pull origin main
-            
+
+            echo "$COMPOSE_B64" | base64 -d > docker-compose.yml
+
             # Create .env file from GitHub Secret safely without bash escaping bugs
             cat << 'EOF' > .env
             ${{ secrets.DOT_ENV }}
             EOF
-            
+
             # Log into GHCR to pull private images
             echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
 
-            # Pull the new image and restart. --remove-orphans stops the old gateway and
-            # student-service containers, which would otherwise keep holding port 5004.
+            # Pull the new images from GHCR and restart. --remove-orphans stops old containers.
             export GITHUB_REPOSITORY_OWNER=amber-bisht
             docker compose pull
             docker compose up -d --remove-orphans

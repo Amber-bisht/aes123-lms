@@ -115,6 +115,8 @@ export async function generateSummaryAndChapters(
         model: getNvidiaModel(),
         temperature: 0.2,
         max_tokens: 4096,
+        response_format: { type: 'json_object' },
+        ...({ chat_template_kwargs: { enable_thinking: false } } as Record<string, unknown>),
         messages: [
             {
                 role: 'system',

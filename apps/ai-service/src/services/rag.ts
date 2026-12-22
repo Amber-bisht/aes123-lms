@@ -79,6 +79,7 @@ export async function answerVideoQuestion(params: {
         model: getNvidiaModel(),
         temperature: 0.2,
         max_tokens: 2500,
+        ...({ chat_template_kwargs: { enable_thinking: false } } as Record<string, unknown>),
         messages: [
             {
                 role: 'system',

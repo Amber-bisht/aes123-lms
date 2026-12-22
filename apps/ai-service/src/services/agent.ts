@@ -263,6 +263,7 @@ Ground every factual claim in retrieved transcript evidence and cite video title
                 model,
                 temperature: 0.2,
                 max_tokens: 2500,
+                ...({ chat_template_kwargs: { enable_thinking: false } } as Record<string, unknown>),
                 messages,
                 tools: AGENT_TOOLS,
                 tool_choice: 'auto'
@@ -322,7 +323,8 @@ Ground every factual claim in retrieved transcript evidence and cite video title
         const fallback = await client.chat.completions.create({
             model,
             temperature: 0.2,
-            max_tokens: 1200,
+            max_tokens: 2500,
+            ...({ chat_template_kwargs: { enable_thinking: false } } as Record<string, unknown>),
             messages: [
                 {
                     role: 'system',

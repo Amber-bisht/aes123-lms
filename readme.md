@@ -37,7 +37,8 @@ graph TD
 | Web | `apps/web` | Next.js 16. `/` lists videos with semantic search, an AI agent assistant, and a seekable player with Summary/Chapters/Transcript/Ask AI tabs. `/admin` manages uploads, AI indexing, and users. |
 | LMS API | `apps/lms-service` | Express + Prisma. Auth, video catalogue, playback handshake, admin routes, MediaConvert tracking, and internal proxy for `/api/ai/*`. |
 | AI Service | `apps/ai-service` | Internal Express + async DB worker. Extracts audio via `ffmpeg`, runs Groq `whisper-large-v3-turbo` ASR, NVIDIA NIM summary/chapters/RAG/agent, and Jina `jina-embeddings-v3` / Gemini embeddings + `pgvector` indexing. |
-| Transcoding | AWS Elemental MediaConvert | Produces two H.264 + AAC renditions, 1080p and 480p, as HLS with 10 second segments, every segment AES-128 encrypted. |
+| Video Processor | `apps/video-processor` | AWS Lambda dual processor (`ap-southeast-2`). Produces 1080p + 480p AES-128 encrypted HLS in `S3_BUCKET_PUBLIC` and extracts 16 kHz MP3 audio in `S3_BUCKET_RAW`, calling back via HMAC-signed webhook. |
+| Transcoding | AWS Lambda (`lms-video-processor`) | Serverless FFmpeg (`3008 MB`, `900s` timeout) producing 1080p and 480p AES-128 encrypted HLS + extracted MP3 audio in one pass. |
 
 MediaConvert replaced an FFmpeg Lambda: Lambda stops after 15 minutes, which long videos exceed. MediaConvert jobs are not bound by it.
 
@@ -81,6 +82,8 @@ All routes are served by `apps/lms-service` under `/api`.
 | DELETE | `/api/admin/videos/:id` | Admin | Delete a video (database row only; the S3 files stay). |
 | POST | `/api/admin/upload-image` | Admin | Thumbnail upload, resized and converted to WebP. |
 | GET | `/api/admin/users` | Admin | Paginated users with security flags, recent sessions and address/device history. |
+| POST | `/api/webhooks/transcode` | HMAC | Callback from `apps/video-processor` Lambda marking video `READY`/`FAILED` and waking `ai-service`. |
+| GET | `/api/cdn/*` | Signed URL | HMAC-signed private S3 streaming fallback active whenever `NEXT_PUBLIC_CLOUDFRONT_URL` is unset. |
 | GET | `/api/ai/videos/:id` | Signed in | Video summary, timestamped chapters, and ASR transcript segments (proxied to `ai-service`). |
 | GET | `/api/ai/search?q=...` | Public / Signed in | Semantic vector search (`pgvector`) across transcript chunks with timestamped hits. |
 | POST | `/api/ai/videos/:id/ask` | Signed in | Single-video RAG Q&A grounded in transcript chunks with timestamp citations. |

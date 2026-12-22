@@ -1,5 +1,7 @@
 
+import crypto from "crypto";
 import { getSignedUrl } from "@aws-sdk/cloudfront-signer";
+import { PUBLIC_API_URL, WEBHOOK_SECRET } from "../config";
 
 const CLOUDFRONT_URL = process.env.NEXT_PUBLIC_CLOUDFRONT_URL;
 const KEY_PAIR_ID = process.env.CLOUDFRONT_KEY_PAIR_ID;
@@ -32,6 +34,10 @@ export const extractKey = (stored: string): string => {
         key = value.replace(/^\/+/, '');
     }
 
+    if (key.startsWith('api/cdn/')) {
+        key = key.slice('api/cdn/'.length);
+    }
+
     // A bucket name left at the front of the key
     for (const bucket of [process.env.S3_BUCKET_PUBLIC, process.env.S3_BUCKET_RAW]) {
         if (bucket && key.startsWith(`${bucket}/`)) {
@@ -51,18 +57,52 @@ interface SignOptions {
     ip?: string;
 }
 
+const signFallbackPayload = (scope: string, exp: number, ip?: string): string =>
+    crypto.createHmac("sha256", WEBHOOK_SECRET).update(`${scope}:${exp}:${ip || ""}`).digest("hex");
+
+export const verifySignedCdnQuery = (
+    requestedKey: string,
+    query: { scope?: unknown; exp?: unknown; sig?: unknown; ip?: unknown },
+    clientIp?: string
+): boolean => {
+    const scope = typeof query.scope === "string" ? query.scope : "";
+    const exp = Number(query.exp);
+    const sig = typeof query.sig === "string" ? query.sig : "";
+    const boundIp = typeof query.ip === "string" && query.ip ? query.ip : undefined;
+
+    if (!scope || !Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000) || !sig) {
+        return false;
+    }
+    if (boundIp && clientIp !== boundIp) {
+        return false;
+    }
+
+    const matchesScope = scope.endsWith("/") ? requestedKey.startsWith(scope) : requestedKey === scope;
+    if (!matchesScope) return false;
+
+    const expected = signFallbackPayload(scope, exp, boundIp);
+    const a = Buffer.from(sig);
+    const b = Buffer.from(expected);
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+};
+
 /**
- * Generates a signed URL for a CloudFront asset.
+ * Generates a signed URL for a CloudFront asset, or a signed S3-backed `/api/cdn/...`
+ * fallback URL when `NEXT_PUBLIC_CLOUDFRONT_URL` is not configured yet.
  * @param s3Key The key of the asset in S3 (e.g., 'videos/<id>/hls/master.m3u8')
  */
 export const getSignedVideoUrl = (s3Key: string, { expiresIn = 3600, folder = false, ip }: SignOptions = {}) => {
     if (!CLOUDFRONT_URL || !KEY_PAIR_ID || !PRIVATE_KEY) {
-        console.warn("CloudFront signing credentials missing:", {
-            hasUrl: !!CLOUDFRONT_URL,
-            hasKeyPair: !!KEY_PAIR_ID,
-            hasPrivateKey: !!PRIVATE_KEY
+        const exp = Math.floor(Date.now() / 1000) + expiresIn;
+        const scope = folder ? s3Key.replace(/[^/]+$/, "") : s3Key;
+        const sig = signFallbackPayload(scope, exp, ip);
+        const params = new URLSearchParams({
+            scope,
+            exp: String(exp),
+            sig,
+            ...(ip ? { ip } : {})
         });
-        return `${CLOUDFRONT_URL?.replace(/\/$/, '')}/${s3Key}`;
+        return `${PUBLIC_API_URL}/api/cdn/${s3Key}?${params.toString()}`;
     }
 
     const url = `${CLOUDFRONT_URL.replace(/\/$/, '')}/${s3Key}`;

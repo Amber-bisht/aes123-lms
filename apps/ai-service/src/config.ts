@@ -20,6 +20,9 @@ export const PORT = positiveInt('PORT', 5003);
 /** Shared with lms-service so Bearer JWTs validate seamlessly across microservices. */
 export const JWT_SECRET = required('JWT_SECRET', 32);
 
+/** Shared internal secret for lms-service -> ai-service webhook triggers. */
+export const INTERNAL_WEBHOOK_SECRET = process.env.WEBHOOK_SECRET || JWT_SECRET;
+
 export const GROQ_API_KEYS = (process.env.GROQ_API_KEYS || process.env.GROQ_API_KEY || '')
     .split(',')
     .map(k => k.trim())

@@ -55,11 +55,12 @@ async function claimNextJob(): Promise<{ id: string; videoId: string } | null> {
 async function processVideoJob(jobId: string, videoId: string): Promise<void> {
     const video = await prisma.video.findUnique({
         where: { id: videoId },
-        select: { id: true, title: true, sourceKey: true }
+        select: { id: true, title: true, sourceKey: true, audioKey: true }
     });
 
-    if (!video || !video.sourceKey) {
-        const reason = 'Source video file is missing for AI processing';
+    const mediaKey = video?.audioKey || video?.sourceKey;
+    if (!video || !mediaKey) {
+        const reason = 'Source video or extracted audio file is missing for AI processing';
         await prisma.aIJob.update({ where: { id: jobId }, data: { status: 'FAILED', error: reason, lockedAt: null } });
         if (video) {
             await prisma.video.update({ where: { id: videoId }, data: { aiStatus: 'FAILED', aiError: reason } });
@@ -74,7 +75,7 @@ async function processVideoJob(jobId: string, videoId: string): Promise<void> {
 
     let cleanup: (() => Promise<void>) | undefined;
     try {
-        const extracted = await extractAudioChunksFromS3(video.sourceKey);
+        const extracted = await extractAudioChunksFromS3(mediaKey);
         cleanup = extracted.cleanup;
 
         const segments: TranscriptSegmentInput[] = [];
@@ -133,6 +134,10 @@ async function pollOnce(): Promise<void> {
     } finally {
         isProcessing = false;
     }
+}
+
+export function wakeAIWorker(): void {
+    void pollOnce();
 }
 
 export function startAIWorker(): void {

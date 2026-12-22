@@ -53,3 +53,14 @@ export const SIGNED_URL_BIND_IP = process.env.SIGNED_URL_BIND_IP === 'true';
 
 /** Internal URL of apps/ai-service (Docker: http://ai-service:5003, local dev: http://localhost:5003). */
 export const AI_SERVICE_URL = (process.env.AI_SERVICE_URL || 'http://localhost:5003').replace(/\/+$/, '');
+
+/** Shared secret for HMAC-signed Lambda callbacks and internal ai-service wake webhooks. */
+export const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET || JWT_SECRET;
+
+/** Base URL of this API (without trailing /api), used for Lambda callbacks and signed S3 CDN fallback URLs. */
+export const PUBLIC_API_URL = (process.env.API_URL || process.env.NEXT_PUBLIC_API_URL || `http://localhost:${process.env.PORT || 5002}`)
+    .replace(/\/+$/, '')
+    .replace(/\/api(\/v1\/lms)?$/, '');
+
+/** Deployed AWS Lambda function name for dual HLS + MP3 processing. */
+export const LAMBDA_FUNCTION_NAME = process.env.LAMBDA_FUNCTION_NAME || 'lms-video-processor';

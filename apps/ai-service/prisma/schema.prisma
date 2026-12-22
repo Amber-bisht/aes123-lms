@@ -102,7 +102,8 @@ model Video {
 
   // The raw upload, and the MediaConvert job that transcodes it
   sourceKey       String? @map("source_key") // S3 key in the raw bucket
-  jobId           String? @map("job_id") // MediaConvert job id
+  audioKey        String? @map("audio_key") // Lightweight extracted 16kHz MP3 in raw bucket for Whisper ASR
+  jobId           String? @map("job_id") // MediaConvert or Lambda job id
   processingError String? @map("processing_error") @db.Text
 
   // Set when the MediaConvert job is submitted

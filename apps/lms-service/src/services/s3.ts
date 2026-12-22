@@ -1,8 +1,8 @@
 
-import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
-const s3 = new S3Client({
+export const s3 = new S3Client({
     region: process.env.AWS_REGION || 'us-east-1',
     credentials: {
         accessKeyId: process.env.AWS_ACCESS_KEY_ID || '',
@@ -29,3 +29,9 @@ export const uploadToS3 = async (buffer: Buffer, key: string, contentType: strin
         ContentType: contentType
     }));
 };
+
+export const getObjectFromS3 = (key: string, bucket?: string) =>
+    s3.send(new GetObjectCommand({
+        Bucket: bucket || process.env.S3_BUCKET_PUBLIC,
+        Key: key
+    }));

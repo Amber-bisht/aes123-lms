@@ -8,8 +8,7 @@ import { prisma } from '../db';
 import { authenticateJWT, requireAdmin } from '../middleware/auth';
 import { generateUploadUrl, uploadToS3 } from '../services/s3';
 import { extractKey, signThumbnail } from '../services/cloudfront';
-import { QUALITIES, getTranscodeJob, startTranscode } from '../services/mediaconvert';
-import { sealKey } from '../services/keyvault';
+import { startVideoProcessing } from '../services/transcoder';
 
 const router = Router();
 
@@ -52,9 +51,9 @@ const present = (video: AdminVideo, progress?: number) => ({
 const isNotFound = (error: unknown) =>
     error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025';
 
-// Hands a raw upload to MediaConvert and records the new job, key and IV on the video
-const submitTranscode = async (id: string, sourceKey: string, options?: { audio?: boolean }) => {
-    const job = await startTranscode(id, sourceKey, options);
+// Hands a raw upload to the AWS Lambda video-processor
+const submitTranscode = async (id: string, sourceKey: string) => {
+    const job = await startVideoProcessing(id, sourceKey);
 
     return prisma.video.update({
         where: { id },
@@ -64,72 +63,22 @@ const submitTranscode = async (id: string, sourceKey: string, options?: { audio?
             processingError: null,
             videoUrl: job.playlistKey,
             // Stored encrypted; only the handshake route ever opens it
-            encryptionKey: sealKey(job.encryptionKey),
+            encryptionKey: job.sealedEncryptionKey,
             iv: job.iv,
-            qualities: QUALITIES
+            qualities: job.qualities
         },
         select: videoFields
     });
 };
 
-// MediaConvert reports a source without an audio track as error 1021 ("missing audio")
-const failedForMissingAudio = (job: { errorCode?: number; error?: string }) =>
-    job.errorCode === 1021 || /audio/i.test(job.error ?? '');
-
-// MediaConvert does not call this API back. Finished and failed jobs are picked up here,
-// every time an admin lists the videos (the admin page re-lists while anything is processing).
-const refreshProcessingVideos = async () => {
-    const running = await prisma.video.findMany({
-        where: { status: 'PROCESSING', jobId: { not: null } },
-        select: { id: true, jobId: true, sourceKey: true }
-    });
-    const progress = new Map<string, number>();
-
-    await Promise.all(running.map(async ({ id, jobId, sourceKey }) => {
-        try {
-            const job = await getTranscodeJob(jobId!);
-
-            if (job.status === 'COMPLETE') {
-                await prisma.$transaction([
-                    prisma.video.update({
-                        where: { id },
-                        data: { status: 'READY', processingError: null, aiStatus: 'PENDING', aiError: null }
-                    }),
-                    prisma.aIJob.upsert({
-                        where: { videoId: id },
-                        create: { videoId: id, status: 'PENDING', attempts: 0, error: null },
-                        update: { status: 'PENDING', attempts: 0, lockedAt: null, error: null }
-                    })
-                ]);
-            } else if (job.status === 'ERROR' && job.withAudio && sourceKey && failedForMissingAudio(job)) {
-                // A silent source (a screen recording, say): run it once more as video only
-                await submitTranscode(id, sourceKey, { audio: false });
-            } else if (job.status === 'ERROR' || job.status === 'CANCELED') {
-                await prisma.video.update({
-                    where: { id },
-                    data: { status: 'FAILED', processingError: job.error || `MediaConvert job ${job.status.toLowerCase()}` }
-                });
-            } else if (typeof job.percent === 'number') {
-                progress.set(id, job.percent);
-            }
-        } catch (error) {
-            // Leave it as PROCESSING and try again on the next listing
-            console.error(`Job status check failed for video ${id}:`, error);
-        }
-    }));
-
-    return progress;
-};
-
 // GET /api/admin/videos - every video, including ones still processing or unpublished
 router.get('/videos', async (_req: Request, res: Response) => {
     try {
-        const progress = await refreshProcessingVideos();
         const videos = await prisma.video.findMany({
             select: videoFields,
             orderBy: { createdAt: 'desc' }
         });
-        res.json(videos.map(video => present(video, progress.get(video.id))));
+        res.json(videos.map(video => present(video)));
     } catch (error) {
         console.error('Fetch Videos Error:', error);
         res.status(500).json({ error: 'Failed to fetch videos' });

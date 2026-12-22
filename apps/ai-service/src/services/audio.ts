@@ -74,17 +74,13 @@ export async function extractAudioChunksFromS3(
         }
 
         const pattern = path.join(workDir, 'chunk_%03d.mp3');
+        const isAlreadyMp3 = ext.toLowerCase() === '.mp3';
         await execFileAsync('ffmpeg', [
             '-y',
             '-i',
             inputPath,
             '-vn',
-            '-ac',
-            '1',
-            '-ar',
-            '16000',
-            '-b:a',
-            '64k',
+            ...(isAlreadyMp3 ? ['-c:a', 'copy'] : ['-ac', '1', '-ar', '16000', '-b:a', '64k']),
             '-f',
             'segment',
             '-segment_time',

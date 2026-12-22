@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import ArchitectureModal from "@/components/ArchitectureModal";
 import VideoGallery from "@/components/VideoGallery";
 import { Video } from "@/types";
 
@@ -31,12 +32,14 @@ export default async function Home() {
       <div className="fixed inset-0 bg-grid opacity-100 z-0 pointer-events-none" />
 
       <main className="relative z-10 flex-1 w-full max-w-[1240px] mx-auto px-6 pt-8 pb-20">
-        <p className="max-w-3xl text-sm text-gray-600 font-medium leading-relaxed mb-6">
-          Full-stack learning platform with adaptive HLS streaming (480p–1080p) transcoded via AWS Elemental
-          MediaConvert, AES-128 encryption over CloudFront signed URLs, and a per-session ECDH key handshake.
-          Powered asynchronously by Whisper ASR transcripts, automated chapters, pgvector semantic search, and
-          timestamp-grounded RAG Q&amp;A. Sign in with Google to play.
-        </p>
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-6">
+          <p className="max-w-3xl text-sm text-gray-600 font-medium leading-relaxed">
+            Full-stack learning platform with adaptive HLS streaming (480p–1080p), AES-128 encryption over
+            signed URLs, and a per-session ECDH key handshake. Powered asynchronously by Whisper ASR transcripts,
+            automated chapters, pgvector semantic search, and timestamp-grounded RAG Q&amp;A. Sign in with Google to play.
+          </p>
+          <ArchitectureModal />
+        </div>
 
         {videos ? (
           <Suspense>

@@ -1,12 +1,13 @@
-import { Router, Response } from 'express';
-import { formatTimestamp } from '../config';
+import crypto from 'crypto';
+import { Router, Request, Response } from 'express';
+import { formatTimestamp, INTERNAL_WEBHOOK_SECRET } from '../config';
 import { prisma } from '../db';
 import { authenticateJWT, AuthRequest, isAdminUser, optionalJWT, requireAdmin } from '../middleware/auth';
 import { runVideoAgent } from '../services/agent';
 import { embedTexts } from '../services/providers';
 import { answerVideoQuestion, ChatTurn } from '../services/rag';
 import { searchSimilarChunks } from '../services/vectorStore';
-import { enqueueAIJob } from '../worker/processor';
+import { enqueueAIJob, wakeAIWorker } from '../worker/processor';
 
 const router = Router();
 
@@ -164,11 +165,25 @@ router.post('/admin/videos/:id/process', authenticateJWT, requireAdmin, async (r
         }
 
         await enqueueAIJob(id);
+        wakeAIWorker();
         res.json({ videoId: id, aiStatus: 'PENDING' });
     } catch (error) {
         console.error('Enqueue AI Job Error:', error);
         res.status(500).json({ error: 'Failed to queue AI job' });
     }
+});
+
+// POST /api/ai/internal/wake - internal webhook called by lms-service right after transcoding finishes
+router.post('/internal/wake', (req: Request, res: Response) => {
+    const provided = typeof req.headers['x-internal-secret'] === 'string' ? req.headers['x-internal-secret'] : '';
+    const a = Buffer.from(provided);
+    const b = Buffer.from(INTERNAL_WEBHOOK_SECRET);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+        return res.sendStatus(403);
+    }
+
+    wakeAIWorker();
+    res.json({ ok: true });
 });
 
 export default router;

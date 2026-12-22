@@ -30,73 +30,67 @@ export async function saveVideoIntelligence(params: {
 }): Promise<void> {
     const { videoId, summary, segments, chapters, chunks, embeddings } = params;
 
-    await prisma.$transaction(async tx => {
-        await tx.transcriptSegment.deleteMany({ where: { videoId } });
-        await tx.videoChapter.deleteMany({ where: { videoId } });
-        await tx.transcriptChunk.deleteMany({ where: { videoId } });
+    await prisma.$transaction(
+        async tx => {
+            await tx.transcriptSegment.deleteMany({ where: { videoId } });
+            await tx.videoChapter.deleteMany({ where: { videoId } });
+            await tx.transcriptChunk.deleteMany({ where: { videoId } });
 
-        if (segments.length > 0) {
-            await tx.transcriptSegment.createMany({
-                data: segments.map(s => ({
-                    videoId,
-                    startSec: s.startSec,
-                    endSec: s.endSec,
-                    text: s.text
-                }))
-            });
-        }
-
-        if (chapters.length > 0) {
-            await tx.videoChapter.createMany({
-                data: chapters.map(c => ({
-                    videoId,
-                    startSec: c.startSec,
-                    endSec: c.endSec,
-                    title: c.title,
-                    summary: c.summary || null
-                }))
-            });
-        }
-
-        for (let i = 0; i < chunks.length; i++) {
-            const chunk = chunks[i];
-            const embedding = embeddings[i];
-            const id = crypto.randomUUID();
-            const vecLiteral = embedding ? toPgVectorLiteral(embedding) : null;
-
-            if (vecLiteral) {
-                await tx.$executeRawUnsafe(
-                    `INSERT INTO "TranscriptChunk" (id, video_id, start_sec, end_sec, text, embedding, "createdAt")
-                     VALUES ($1, $2, $3, $4, $5, $6::vector, NOW())`,
-                    id,
-                    videoId,
-                    chunk.startSec,
-                    chunk.endSec,
-                    chunk.text,
-                    vecLiteral
-                );
-            } else {
-                await tx.transcriptChunk.create({
-                    data: {
-                        id,
+            if (segments.length > 0) {
+                await tx.transcriptSegment.createMany({
+                    data: segments.map(s => ({
                         videoId,
-                        startSec: chunk.startSec,
-                        endSec: chunk.endSec,
-                        text: chunk.text
-                    }
+                        startSec: s.startSec,
+                        endSec: s.endSec,
+                        text: s.text
+                    }))
                 });
             }
-        }
 
-        await tx.video.update({
-            where: { id: videoId },
-            data: {
-                aiStatus: 'READY',
-                summary,
-                aiError: null
+            if (chapters.length > 0) {
+                await tx.videoChapter.createMany({
+                    data: chapters.map(c => ({
+                        videoId,
+                        startSec: c.startSec,
+                        endSec: c.endSec,
+                        title: c.title,
+                        summary: c.summary || null
+                    }))
+                });
             }
-        });
-    });
+
+            if (chunks.length > 0) {
+                const ids = chunks.map(() => crypto.randomUUID());
+                const starts = chunks.map(c => c.startSec);
+                const ends = chunks.map(c => c.endSec);
+                const texts = chunks.map(c => c.text);
+                const vecs = chunks.map((_, i) => (embeddings[i] ? toPgVectorLiteral(embeddings[i]) : null));
+
+                await tx.$executeRawUnsafe(
+                    `INSERT INTO "TranscriptChunk" (id, video_id, start_sec, end_sec, text, embedding, "createdAt")
+                     SELECT id, $2, start_sec, end_sec, text, embedding::vector, NOW()
+                     FROM UNNEST($1::text[], $3::double precision[], $4::double precision[], $5::text[], $6::text[])
+                       AS t(id, start_sec, end_sec, text, embedding)`,
+                    ids,
+                    videoId,
+                    starts,
+                    ends,
+                    texts,
+                    vecs
+                );
+            }
+
+            await tx.video.update({
+                where: { id: videoId },
+                data: {
+                    aiStatus: 'READY',
+                    summary,
+                    aiError: null
+                }
+            });
+        },
+        { maxWait: 10_000, timeout: 30_000 }
+    );
 }
 
 /**

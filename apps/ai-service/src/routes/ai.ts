@@ -67,7 +67,7 @@ router.get('/search', optionalJWT, async (req: AuthRequest, res: Response) => {
 
     try {
         const admin = await isAdminUser(req.user);
-        const [queryEmbedding] = await embedTexts([query]);
+        const [queryEmbedding] = await embedTexts([query], 'query');
         const hits = await searchSimilarChunks({
             queryEmbedding,
             includeUnpublished: admin,

@@ -5,7 +5,7 @@
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-pgvector-336791?style=for-the-badge&logo=postgresql)](https://www.postgresql.org/)
 [![Prisma](https://img.shields.io/badge/Prisma-ORM-2D3748?style=for-the-badge&logo=prisma)](https://www.prisma.io/)
 
-A full-stack learning and video intelligence platform built around two pillars: **video that is hard to download** and **AI-searchable video knowledge**. An admin uploads an MP4, **AWS Elemental MediaConvert** turns it into **AES-128 encrypted HLS** (480p & 1080p) delivered through **signed CloudFront URLs** and a **per-session ECDH key handshake**, while an internal **`apps/ai-service`** microservice asynchronously runs **Groq Whisper ASR**, **NVIDIA NIM** summaries & chapter segmentation, and **OpenAI `text-embedding-3-small` + `pgvector`** semantic search, RAG Q&A, and multi-step AI agent workflows.
+A full-stack learning and video intelligence platform built around two pillars: **video that is hard to download** and **AI-searchable video knowledge**. An admin uploads an MP4, **AWS Elemental MediaConvert** turns it into **AES-128 encrypted HLS** (480p & 1080p) delivered through **signed CloudFront URLs** and a **per-session ECDH key handshake**, while an internal **`apps/ai-service`** microservice asynchronously runs **Groq Whisper ASR**, **NVIDIA NIM** summaries & chapter segmentation, and **Jina `jina-embeddings-v3` / Gemini embeddings + `pgvector`** semantic search, RAG Q&A, and multi-step AI agent workflows.
 
 ---
 
@@ -36,7 +36,7 @@ graph TD
 |---|---|---|
 | Web | `apps/web` | Next.js 16. `/` lists videos with semantic search, an AI agent assistant, and a seekable player with Summary/Chapters/Transcript/Ask AI tabs. `/admin` manages uploads, AI indexing, and users. |
 | LMS API | `apps/lms-service` | Express + Prisma. Auth, video catalogue, playback handshake, admin routes, MediaConvert tracking, and internal proxy for `/api/ai/*`. |
-| AI Service | `apps/ai-service` | Internal Express + async DB worker. Extracts audio via `ffmpeg`, runs Groq `whisper-large-v3-turbo` ASR, NVIDIA NIM summary/chapters/RAG/agent, and OpenAI `text-embedding-3-small` + `pgvector` indexing. |
+| AI Service | `apps/ai-service` | Internal Express + async DB worker. Extracts audio via `ffmpeg`, runs Groq `whisper-large-v3-turbo` ASR, NVIDIA NIM summary/chapters/RAG/agent, and Jina `jina-embeddings-v3` / Gemini embeddings + `pgvector` indexing. |
 | Transcoding | AWS Elemental MediaConvert | Produces two H.264 + AAC renditions, 1080p and 480p, as HLS with 10 second segments, every segment AES-128 encrypted. |
 
 MediaConvert replaced an FFmpeg Lambda: Lambda stops after 15 minutes, which long videos exceed. MediaConvert jobs are not bound by it.

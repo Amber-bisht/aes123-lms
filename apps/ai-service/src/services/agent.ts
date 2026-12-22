@@ -123,7 +123,7 @@ export async function runVideoAgent(params: {
             const limit = Math.min(Math.max(Number(args.limit) || 6, 1), 10);
             steps.push({ tool: 'search_transcripts', detail: `"${query}"` });
 
-            const [queryEmbedding] = await embedTexts([query]);
+            const [queryEmbedding] = await embedTexts([query], 'query');
             const hits = await searchSimilarChunks({
                 queryEmbedding,
                 videoId: targetVideoId,
@@ -260,7 +260,7 @@ Ground every factual claim in retrieved transcript evidence and cite video title
             const response = await client.chat.completions.create({
                 model,
                 temperature: 0.2,
-                max_tokens: 1200,
+                max_tokens: 2500,
                 messages,
                 tools: AGENT_TOOLS,
                 tool_choice: 'auto'
@@ -289,7 +289,7 @@ Ground every factual claim in retrieved transcript evidence and cite video title
     } catch {
         // Fallback when the chosen NVIDIA NIM model does not support native function calling
         steps.push({ tool: 'search_transcripts', detail: `"${question}" (fallback)` });
-        const [queryEmbedding] = await embedTexts([question]);
+        const [queryEmbedding] = await embedTexts([question], 'query');
         const hits = await searchSimilarChunks({
             queryEmbedding,
             videoId,

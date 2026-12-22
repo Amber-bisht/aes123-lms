@@ -157,7 +157,7 @@ model TranscriptChunk {
   startSec  Float                         @map("start_sec")
   endSec    Float                         @map("end_sec")
   text      String                        @db.Text
-  embedding Unsupported("vector(1536)")?
+  embedding Unsupported("vector(1024)")?
   createdAt DateTime                      @default(now())
 
   @@index([videoId, startSec])

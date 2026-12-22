@@ -85,7 +85,7 @@ async function processVideoJob(jobId: string, videoId: string): Promise<void> {
 
         const { summary, chapters } = await generateSummaryAndChapters(video.title, segments);
         const semanticChunks = buildSemanticChunks(segments);
-        const embeddings = await embedTexts(semanticChunks.map(c => c.text));
+        const embeddings = await embedTexts(semanticChunks.map(c => c.text), 'passage');
 
         await saveVideoIntelligence({
             videoId: video.id,

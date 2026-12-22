@@ -43,7 +43,7 @@ export async function answerVideoQuestion(params: {
         throw new Error('Video not found');
     }
 
-    const [queryEmbedding] = await embedTexts([question]);
+    const [queryEmbedding] = await embedTexts([question], 'query');
     const hits = await searchSimilarChunks({
         queryEmbedding,
         videoId: video.id,
@@ -77,7 +77,7 @@ export async function answerVideoQuestion(params: {
     const completion = await client.chat.completions.create({
         model: getNvidiaModel(),
         temperature: 0.2,
-        max_tokens: 1024,
+        max_tokens: 2500,
         messages: [
             {
                 role: 'system',

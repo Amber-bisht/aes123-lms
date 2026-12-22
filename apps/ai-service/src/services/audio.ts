@@ -42,7 +42,8 @@ const probeMedia = async (filePath: string): Promise<{ hasAudio: boolean; durati
 
 /**
  * Downloads the raw source video from S3_BUCKET_RAW and extracts mono 16kHz MP3 audio
- * split into <=15-minute chunks so every file stays well under Groq Whisper's upload limit.
+ * split into <=10-minute chunks so every file stays well under Groq Whisper's upload limit
+ * and distributes evenly across round-robin Groq keys.
  */
 export async function extractAudioChunksFromS3(
     sourceKey: string
@@ -87,7 +88,7 @@ export async function extractAudioChunksFromS3(
             '-f',
             'segment',
             '-segment_time',
-            '900',
+            '600',
             '-reset_timestamps',
             '1',
             pattern

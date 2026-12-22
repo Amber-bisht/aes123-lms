@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "nodemon src/index.ts",
     "build": "tsc",
-    "start": "node dist/index.js"
+    "start": "node dist/index.js",
+    "check-models": "ts-node src/scripts/checkModels.ts"
   },
   "license": "ISC",
   "type": "commonjs",

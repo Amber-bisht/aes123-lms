@@ -114,7 +114,7 @@ export async function generateSummaryAndChapters(
     const completion = await client.chat.completions.create({
         model: getNvidiaModel(),
         temperature: 0.2,
-        max_tokens: 2048,
+        max_tokens: 4096,
         messages: [
             {
                 role: 'system',

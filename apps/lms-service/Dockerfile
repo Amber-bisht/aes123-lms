@@ -5,24 +5,17 @@ FROM node:20-alpine AS base
 FROM base AS deps
 RUN apk add --no-cache libc6-compat openssl
 WORKDIR /app
-
-# Copy root package files for monorepo context if needed, 
-# but for a simple build we can just copy the app's package.json
 COPY package.json package-lock.json* ./
-RUN npm install
+RUN npm install --no-audit --no-fund
 
-# Rebuild the source code only when needed
+# Build TypeScript, generate Prisma client, and strip devDependencies
 FROM base AS builder
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
+RUN npx prisma generate && npm run build && npm prune --omit=dev
 
-# Generate Prisma Client
-RUN npx prisma generate
-
-RUN npm run build
-
-# Production image, copy all the files and run node
+# Production image, copy only runtime artifacts
 FROM base AS runner
 RUN apk add --no-cache openssl
 WORKDIR /app

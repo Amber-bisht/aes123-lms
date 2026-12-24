@@ -15,31 +15,31 @@ Admins upload raw videos straight to private S3 via presigned URLs. A single-pas
 
 ```mermaid
 graph TD
-    Viewer((Viewer)) -->|1. Google sign-in| Web["Next.js 16 (apps/web)"]
-    Web -->|2. list / watch /[slug]| API["lms-service (Express 5 + Prisma)"]
+    Viewer((Viewer)) -->|"1. Google sign-in"| Web["Next.js 16 (apps/web)"]
+    Web -->|"2. list and watch video"| API["lms-service (Express 5 + Prisma)"]
 
     subgraph Secure Video Pipeline
-        Admin((Admin)) -->|a. presigned PUT raw video| S3_RAW["S3 Private Raw Bucket"]
-        Admin -->|b. start processing| API
-        API -->|c. async invoke| Lambda["AWS Lambda (lms-video-processor)"]
-        S3_RAW -->|source video| Lambda
-        Lambda -->|1080p + 480p AES-128 HLS| S3_PUB["S3 Private Processed Bucket"]
-        Lambda -->|16kHz mono MP3| S3_RAW
-        Lambda -->|d. HMAC webhook /api/webhooks/transcode| API
-        Viewer <-->|3. P-256 ECDH + HKDF wrapped AES key| API
-        Viewer -->|4. signed CloudFront URL (10m TTL)| CF["CloudFront OAC"]
-        CF -->|5. encrypted .ts segments| S3_PUB
-        Viewer -->|6. decrypt off main thread| Worker["WebCrypto + Web Worker"]
+        Admin((Admin)) -->|"a. presigned PUT raw video"| S3_RAW["S3 Private Raw Bucket"]
+        Admin -->|"b. start processing"| API
+        API -->|"c. async invoke"| Lambda["AWS Lambda (lms-video-processor)"]
+        S3_RAW -->|"source video"| Lambda
+        Lambda -->|"1080p + 480p AES-128 HLS"| S3_PUB["S3 Private Processed Bucket"]
+        Lambda -->|"16kHz mono MP3"| S3_RAW
+        Lambda -->|"d. HMAC webhook"| API
+        Viewer <-->|"3. P-256 ECDH + HKDF wrapped key"| API
+        Viewer -->|"4. signed CloudFront URL, 10m TTL"| CF["CloudFront OAC"]
+        CF -->|"5. encrypted .ts segments"| S3_PUB
+        Viewer -->|"6. decrypt off main thread"| Worker["WebCrypto + Web Worker"]
     end
 
     subgraph AI Video Intelligence
-        API -->|wake webhook| AI["ai-service (Express + SKIP LOCKED worker)"]
-        S3_RAW -->|10-min audio chunks| AI
-        AI -->|Whisper ASR (3-key RR)| Groq["Groq whisper-large-v3-turbo"]
-        AI -->|Summary, chapters, RAG & agent| NIM["NVIDIA NIM (nemotron-3.5-lightning-30b-a3b)"]
-        AI -->|1024d embeddings| Embed["Jina jina-embeddings-v3 (Gemini fallback)"]
-        AI <-->|vectors, segments, chapters, AIJob| DB[("Neon PostgreSQL + pgvector")]
-        API -->|videos, users, playback logs & limits| DB
+        API -->|"wake webhook"| AI["ai-service (Express + SKIP LOCKED worker)"]
+        S3_RAW -->|"10-min audio chunks"| AI
+        AI -->|"Whisper ASR, 3-key RR"| Groq["Groq whisper-large-v3-turbo"]
+        AI -->|"Summary, chapters, RAG and agent"| NIM["NVIDIA NIM (nemotron-3.5-lightning-30b-a3b)"]
+        AI -->|"1024d embeddings"| Embed["Jina jina-embeddings-v3 (Gemini fallback)"]
+        AI <-->|"vectors, segments, chapters, AIJob"| DB[("Neon PostgreSQL + pgvector")]
+        API -->|"videos, users, playback logs and limits"| DB
     end
 ```
 
